@@ -76,7 +76,7 @@ export default function SettingsHub() {
     return configured
       .filter((screen) => screen.codice && screen.codice !== "impostazioni" && screen.percorso !== "/settings")
       .filter((screen) => hasScreenAccess(screen.codice, "impostazioni"))
-      .filter((screen) => !screen.metadati?.admin_only || isAdminUser)
+      .filter((screen) => !screen.metadati?.admin_only || isAdminUser || screen.codice === "impostazioni.hr")
       .filter((screen) => {
         const required = Array.isArray(screen.metadati?.required_permissions) ? screen.metadati.required_permissions : [];
         return !required.length || isAdminUser || required.some((permission) => hasPermission(permission));

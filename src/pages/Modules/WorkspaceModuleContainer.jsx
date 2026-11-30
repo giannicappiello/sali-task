@@ -56,7 +56,7 @@ export default function WorkspaceModuleContainer({ configuredModuleCode = "", op
       .filter((screen) => screen.codice && screen.metadati?.kind !== "topic")
       .filter((screen) => screen.percorso && !screen.percorso.includes("/:") && screen.percorso.replace(/\/$/, "") !== location.pathname.replace(/\/$/, ""))
       .filter((screen) => hasScreenAccess(screen.codice, moduleCode))
-      .filter((screen) => !screen.metadati?.admin_only || isAdminUser)
+      .filter((screen) => !screen.metadati?.admin_only || isAdminUser || screen.codice === "impostazioni.hr")
       .filter((screen) => canUseScreen(screen.codice, "lettura"));
   }, [canUseScreen, catalog.links, catalog.screens, hasScreenAccess, isAdminUser, moduleCode, location.pathname]);
 

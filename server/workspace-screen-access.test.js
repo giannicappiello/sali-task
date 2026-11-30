@@ -28,6 +28,14 @@ test('one screen grant does not authorize its sibling or mutate module grants', 
   assert.equal(screenAccessAllowed({ ...base, screen: { ...screen, area: 'other' } }), false);
   assert.deepEqual(modules, []);
 });
+
+test('an explicit HR reports grant opens that screen without unlocking other admin settings',()=>{
+  const hr={...screen,codice:'impostazioni.hr',metadati:{admin_only:true}};
+  assert.equal(screenAccessAllowed({...base,screen:hr,exception:{decision:'consenti',level:'amministrazione'}}),true);
+  assert.equal(screenAccessAllowed({...base,screen:hr,exception:{decision:'nega'}}),false);
+  assert.equal(screenAccessAllowed({...base,screen:hr,moduleAllowed:true,areaAllowed:true}),false);
+  assert.equal(screenAccessAllowed({...base,screen:{...hr,codice:'impostazioni.utenti_accessi'},exception:{decision:'consenti'}}),false);
+});
 test('resolve most specific registered route, including dynamic segments', () => {
   const agent = { ...screen, codice: 'agents', percorso: '/integrations/mexal/agenti' };
   const customer = { ...screen, codice: 'customer', percorso: '/crm/clienti/:id' };

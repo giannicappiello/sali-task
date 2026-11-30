@@ -129,7 +129,7 @@ function App() {
               <Route path="hr" element={<WorkspaceAccessGuard moduleCode="hr"><HrModule key="hr" /></WorkspaceAccessGuard>} />
               <Route path="settings/geolocation" element={<WorkspaceAccessGuard screenCode="impostazioni.geolocalizzazione"><GeolocationSettings /></WorkspaceAccessGuard>} />
               <Route path="settings/other" element={<WorkspaceAccessGuard screenCode="impostazioni.altre"><OtherSettings /></WorkspaceAccessGuard>} />
-              <Route path="settings/hr" element={<SettingsAccessGuard adminOnly><HrModule key="hr-config" configuration /></SettingsAccessGuard>} />
+              <Route path="settings/hr" element={<SettingsAccessGuard screenCode="impostazioni.hr"><HrModule key="hr-config" configuration /></SettingsAccessGuard>} />
               <Route path="revisione-priorita-produzione" element={<WorkspaceAccessGuard screenCode="produzione.revisione_priorita"><PriorityRevision /></WorkspaceAccessGuard>} />
               <Route path="versioni-piano-produzione" element={<WorkspaceAccessGuard screenCode="produzione.versioni_piano"><PlanningLifecycle /></WorkspaceAccessGuard>} />
               <Route path="rilascio-odl" element={<WorkspaceAccessGuard screenCode="produzione.rilascio_odl"><PlanningLifecycle release /></WorkspaceAccessGuard>} />

@@ -3,7 +3,7 @@ import { screenAreaCodes } from "./workspaceScreenAreas.js";
 export function screenAccessAllowed({ screen, activeUser, admin, exception, areaAllowed, moduleAllowed }) {
   if (!activeUser || !screen || screen.attiva === false) return false;
   if (admin) return true;
-  if (screen.metadati?.admin_only === true) return false;
+  if (screen.metadati?.admin_only === true && !(screen.codice === "impostazioni.hr" && exception?.decision === "consenti")) return false;
   if (exception?.decision === "nega") return false;
   if (exception?.decision === "consenti") return true;
   return Boolean((screenAreaCodes(screen).length && areaAllowed) || moduleAllowed);

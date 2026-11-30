@@ -5,6 +5,8 @@ import {calculateRecord} from "../src/features/production-costs/cost-engine.js";
 import {displayRecord} from "../src/features/production-costs/cost-display.js";
 import {materialComparison} from "../src/features/production-costs/material-comparison.js";
 import {materialConsumptionEvidence} from "../src/features/production-costs/material-consumption.js";
+import {currentDetailRecord} from "../src/features/production-costs/detail-record.js";
+import {costRows} from "../src/features/production-costs/cost-display.js";
 const close=(a,b)=>assert.ok(Math.abs(a-b)<1e-7,`${a} != ${b}`);
 
 test("TEST-ORDER screenshot regression: 1901.50 packaging is classified once and cancels the false raw overrun",()=>{
@@ -59,4 +61,18 @@ test("retrieved SL rows work even without an original snapshot, and unclassified
  const table=materialComparison(e),packaging=table.rows.find(m=>m.code==="PK-BOTTLE"),unknown=table.rows.find(m=>m.code==="UNCLASSIFIED");
  assert.equal(packaging.actual.quantity,5100);close(packaging.actual.amount,1020);
  assert.equal(unknown.kind,"Unknown");assert.equal(unknown.actual.quantity,3);assert.equal(unknown.actual.amount,null);assert.equal(unknown.actualRows[0].sourceUnitCost,9);
+});
+test("opened detail follows a background report refresh instead of keeping the old raw/packaging summary",()=>{
+ const latest=calculateRecord(fixture()),old=structuredClone(latest);
+ old.actualMaterialSummary.value=3462.54;old.actualPackagingSummary.value=0;old.actualPackagingCost=0;
+ const before=materialComparison(old);assert.equal(before.summaryMismatch,true);
+ const current=currentDetailRecord(old,[latest]);assert.equal(current,latest);
+ const table=materialComparison(current),summary=costRows(current).find(r=>r.name==="Materie prime");
+ assert.equal(table.summaryMismatch,false);close(summary.a,table.raw.actual.amount);close(summary.p-summary.a,0);
+ assert.equal(currentDetailRecord(null,[latest]),null);assert.equal(old.actualMaterialSummary.value,3462.54);
+});
+test("zero comparable line deltas are distinguished from non-comparable amounts in the total",()=>{
+ const e=fixture();e.baseline.materials.push({code:"ONLY-PLANNED",quantity:10,unit:"KG",unitCost:2});
+ const table=materialComparison(calculateRecord(e));
+ assert.equal(table.raw.changedRows,0);close(table.raw.comparableVariance,0);close(table.raw.variance,20);close(table.raw.unmatchedPlanned,20);close(table.raw.unmatchedActual,0);
 });

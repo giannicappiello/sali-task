@@ -70,6 +70,27 @@ export function eventDraft(data, userId, day, kind = 'overtime') {
   const end = shifts.at(-1)?.ends_at;
   return { kind, starts_at: start ? timeInput(start) : `${day}T${kind === 'overtime' ? '17:00' : '08:00'}`, ends_at: end ? timeInput(end) : `${day}T17:00`, note: '', hours: '1', mode: kind === 'overtime' ? 'duration' : 'interval' };
 }
+export function existingEventDraft(row) {
+  const hours = (Date.parse(row.ends_at) - Date.parse(row.starts_at)) / 3600000;
+  return { kind: row.kind, starts_at: timeInput(row.starts_at), ends_at: timeInput(row.ends_at), note: row.note || '', mode: row.kind === 'overtime' && hours > 0 && hours <= 16 ? 'duration' : 'interval', hours: String(hours) };
+}
+export function eventDraftMode(draft, mode) {
+  if (mode === draft.mode) return draft;
+  let start;
+  try { start = Date.parse(romeInstant(draft.starts_at)); } catch { return { ...draft, mode }; }
+  if (mode === 'duration') {
+    let end;
+    try { end = Date.parse(romeInstant(draft.ends_at)); } catch { return { ...draft, mode }; }
+    const hours = (end - start) / 3600000;
+    return { ...draft, mode, hours: hours > 0 ? String(hours) : draft.hours };
+  }
+  const hours = Number(String(draft.hours).replace(',', '.'));
+  return { ...draft, mode, ends_at: Number.isFinite(hours) && hours > 0 ? timeInput(new Date(start + Math.round(hours * 60) * 60000)) : draft.ends_at };
+}
+export function calendarDeletePayload(userId, row, note, key) {
+  if (!note.trim()) throw new Error('Inserisci una motivazione.');
+  return { user_id: userId, id: row.id, expected: requestVersion(row), note: note.trim(), request_key: key };
+}
 export function calendarRequestPayload(userId, draft, existing, key) {
   const startsAt = romeInstant(draft.starts_at);
   const hours = Number(String(draft.hours).replace(',', '.'));

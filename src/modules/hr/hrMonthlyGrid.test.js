@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { monthlyAttendance, eventsForDay, eventDraft, calendarRequestPayload } from './hrMonthlyGrid.js';
+import { monthlyAttendance, eventsForDay, eventDraft, calendarRequestPayload, existingEventDraft, eventDraftMode, calendarDeletePayload } from './hrMonthlyGrid.js';
 import { monthDays, romeInstant } from './hrTime.js';
 
 const now = new Date('2026-11-24T12:00:00Z');
@@ -79,4 +79,21 @@ test('permission hours are clipped to each Rome civil day, including overnight a
   const row=monthlyAttendance(data,'2026-11',now).rows[0];
   assert.deepEqual(row.cells.find(c=>c.day==='2026-11-23').codes,['P0,5']);
   assert.deepEqual(row.cells.find(c=>c.day==='2026-11-24').codes,['P2']);
+});
+
+test('editing existing overtime starts at its actual hours and both editing modes preserve the chosen duration',()=>{
+  const row=request('overtime','2026-11-24T17:00','2026-11-24T19:30');
+  const draft=existingEventDraft(row);
+  assert.equal(draft.mode,'duration');assert.equal(draft.hours,'2.5');
+  const changed={...draft,hours:'3,5'};
+  const interval=eventDraftMode(changed,'interval');assert.equal(interval.ends_at,'2026-11-24T20:30');
+  assert.equal(eventDraftMode(interval,'duration').hours,'3.5');
+  assert.equal(eventDraftMode({...draft,starts_at:''},'interval').hours,'2.5');
+  assert.equal(eventDraftMode({...interval,ends_at:''},'duration').hours,'3,5');
+  const payload=calendarRequestPayload('a',changed,row,'edit-key');
+  assert.equal(payload.id,row.id);assert.equal(payload.expected.ends_at,row.ends_at);
+  assert.equal(Date.parse(payload.ends_at)-Date.parse(payload.starts_at),3.5*3600000);
+  const deletion=calendarDeletePayload('a',row,'Correzione evento','delete-key');
+  assert.equal(deletion.id,row.id);assert.equal(deletion.expected.status,'approved');
+  assert.throws(()=>calendarDeletePayload('a',row,' ','key'),/motivazione/);
 });

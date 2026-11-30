@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
+import { monthlyAttendance } from '../src/modules/hr/hrMonthlyGrid.js';
 import { PGlite } from '../.tmp/hr-test-runtime/node_modules/@electric-sql/pglite/dist/index.js';
 
 const id = () => randomUUID();
@@ -68,6 +69,7 @@ test('Monthly calendar event persistence and HR authorization', async (t) => {
   levelsDefinition=levelsDefinition.replace("when s.metadati->>'admin_only'='true' then 'nessuno'","when s.metadati->>'admin_only'='true' then 'nessuno' when target_screen='hr' then case when workspace_module_enabled_for_user(t.id,'hr') then 'scrittura' else 'nessuno' end");
   await db.exec(levelsDefinition);
   await db.exec(await readFile(new URL('../supabase/migrations/20261130084912_hr_screen_permission_alignment.sql',import.meta.url),'utf8'));
+  await db.exec(await readFile(new URL('../supabase/migrations/20261130104506_hr_calendar_event_deletion.sql',import.meta.url),'utf8'));
   const hr=(await db.query('select id from reparti where workspace_hr')).rows[0].id;
   for(const user of [employee,manager]) await rpc(admin,'workspace_save_user_access',[user,normalRole,[hr],'[]',true]);
   await rpc(admin,'workspace_hr_configure',['member',JSON.stringify({user_id:manager,manager:true})]);
@@ -108,13 +110,16 @@ test('Monthly calendar event persistence and HR authorization', async (t) => {
     const audit=(await db.query("select details from workspace_hr_audit where action='calendar_request.save' and target_id=$1 order by id desc limit 1",[inserted.id])).rows[0].details;
     assert.equal(audit.before.ends_at,expected.ends_at); assert.equal(Date.parse(audit.after.ends_at),Date.parse('2030-11-04T10:00:00Z'));
   });
-  await t.test('own overtime stays pending and approved own overtime cannot be enlarged',async()=>{
+  await t.test('personal overtime edits require a new external approval even when previously approved',async()=>{
     const own={...draft('overtime','2030-11-05T17:00:00Z','2030-11-05T18:00:00Z'),user_id:manager};
     const result=await save(manager,own); assert.equal(result.status,'pending');
     const update={...own,id:result.id,expected:await version(result.id),request_key:id(),ends_at:'2030-11-05T19:00:00Z'};
     assert.equal((await save(manager,update)).status,'pending');
     await db.query("update workspace_hr_requests set status='approved',reviewed_by=$2 where id=$1",[result.id,admin]);
-    await assert.rejects(save(manager,{...update,expected:await version(result.id),request_key:id(),ends_at:'2030-11-05T20:00:00Z'}),/altro responsabile/);
+    const changed=await save(manager,{...update,expected:await version(result.id),request_key:id(),ends_at:'2030-11-05T20:00:00Z'});
+    assert.equal(changed.status,'pending');
+    const row=(await db.query('select reviewed_by,reviewed_at from workspace_hr_requests where id=$1',[result.id])).rows[0];
+    assert.equal(row.reviewed_by,null);assert.equal(row.reviewed_at,null);
   });
   await t.test('ordinary users, anonymous callers, invalid periods and disabled overtime are rejected',async()=>{
     await assert.rejects(save(employee,draft()),/non autorizzata/);
@@ -215,5 +220,44 @@ test('Monthly calendar event persistence and HR authorization', async (t) => {
     await db.query(`insert into workspace_schermate(codice,nome,metadati) values('impostazioni.utenti_accessi','Accessi','{"admin_only":true}') on conflict(codice) do nothing`);
     assert.equal(await level('impostazioni.utenti_accessi'),'nessuno');
     for(const fn of ['workspace_hr_can_manage(uuid)','workspace_hr_can_manage_employee(uuid,uuid)']) assert.equal((await db.query("select has_function_privilege('authenticated',$1,'execute') allowed",['public.'+fn])).rows[0].allowed,false);
+  });
+  await t.test('authorized deletion cancels events, updates totals and retains audit; stale or unauthorized changes are rejected',async()=>{
+    await db.query(`insert into workspace_eccezioni_utente(utente_id,ambito,codice,decisione,livello_accesso,valida_fino_a) values($1,'schermata','hr','consenti','amministrazione',null) on conflict(utente_id,ambito,codice) do update set decisione='consenti',livello_accesso='amministrazione',valida_fino_a=null`,[employee]);
+    await recipients(manager,[employee]);
+    const remove=(actor,payload)=>rpc(actor,'workspace_hr_delete_calendar_request',[JSON.stringify(payload)]);
+    const snapshot=()=>rpc(employee,'workspace_hr_snapshot',['2030-11-01',false]);
+    const totals=async()=>monthlyAttendance(await snapshot(),'2030-11',new Date('2030-11-30T12:00Z')).rows.find(row=>row.employee.user_id===manager).total;
+    const deletion=async row=>({user_id:manager,id:row.id,expected:await version(row.id),request_key:id(),note:'Rettifica evento di prova'});
+    const overtime={...draft('overtime','2030-11-26T17:00Z','2030-11-26T19:00Z'),user_id:manager};
+    const event=await save(employee,overtime),oldDelete=await deletion(event);
+    const updated=await save(employee,{...overtime,id:event.id,expected:oldDelete.expected,request_key:id(),ends_at:'2030-11-26T20:00Z'});
+    assert.equal(updated.id,event.id);
+    await assert.rejects(remove(employee,oldDelete),/altro utente/);
+    let payload=await deletion(event);
+    await assert.rejects(remove(employee,{...payload,user_id:employee}),/non eliminabile/);
+    await assert.rejects(remove(outsider,payload),/non autorizzata/);
+    await recipients(manager,[]);await assert.rejects(remove(employee,payload),/responsabile/);await recipients(manager,[employee]);
+    const before=await totals(),result=await remove(employee,payload);
+    assert.deepEqual(result,{id:event.id,status:'cancelled',deleted:true});
+    assert.deepEqual(await remove(employee,payload),result);
+    await assert.rejects(remove(employee,{...payload,note:'Altri dati'}),/dati diversi/);
+    assert.equal((await db.query('select status from workspace_hr_requests where id=$1',[event.id])).rows[0].status,'cancelled');
+    const after=await totals();assert.equal(before.weekdayOvertime+before.festiveOvertime-after.weekdayOvertime-after.festiveOvertime,3);
+    const audits=(await db.query("select details from workspace_hr_audit where action='calendar_request.delete' and target_id=$1",[event.id])).rows;
+    assert.equal(audits.length,1);assert.equal(audits[0].details.before.status,'approved');assert.equal(audits[0].details.after.status,'cancelled');
+    await assert.rejects(save(employee,{...overtime,id:event.id,expected:await version(event.id),request_key:id()}),/non modificabile/);
+    for(const [kind,from,to,key] of [['permission','2030-11-27T09:00Z','2030-11-27T11:00Z','permission'],['leave','2030-11-28T08:00Z','2030-11-28T17:00Z','leave']]) {
+      const created=await save(employee,{...draft(kind,from,to),user_id:manager});
+      const count=(await totals())[key];await remove(employee,await deletion(created));assert.equal((await totals())[key],count-1);
+    }
+    const pending=await save(employee,{...draft('overtime','2030-11-29T17:00Z','2030-11-29T18:00Z'),user_id:employee});
+    assert.equal(pending.status,'pending');
+    const own={user_id:employee,id:pending.id,expected:await version(pending.id),request_key:id(),note:'Ritiro richiesta'};
+    payload=await deletion(await save(employee,{...draft('permission','2030-11-30T09:00Z','2030-11-30T10:00Z'),user_id:manager}));
+    await db.query("update workspace_eccezioni_utente set livello_accesso='lettura' where utente_id=$1 and codice='hr'",[employee]);
+    await assert.rejects(remove(employee,payload),/non autorizzata/);
+    await db.query("update workspace_eccezioni_utente set livello_accesso='amministrazione' where utente_id=$1 and codice='hr'",[employee]);
+    assert.equal((await remove(employee,own)).status,'cancelled');
+    assert.equal((await db.query("select has_function_privilege('anon','public.workspace_hr_delete_calendar_request(jsonb)','execute') allowed")).rows[0].allowed,false);
   });
 });

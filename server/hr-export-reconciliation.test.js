@@ -84,3 +84,12 @@ test('Excel absence cells are red and overtime cells blue, including mixed-day r
   const saved=XLSX.read(bytes,{type:'array'});
   assert.match(saved.Sheets['Presenze mensili'].AG7.v,/P2\nSTR 2,5 S\nSTR 1 ◷/);
 });
+
+test('cancelled events disappear from Excel day cells and approved summaries while pending hours remain',async()=>{
+  const data=reconciliationFixture();
+  data.requests=data.requests.map(row=>row.kind==='overtime' && row.starts_at==='2026-11-24T16:00:00.000Z' && row.status==='approved' ? {...row,status:'cancelled'} : row);
+  const saved=XLSX.read(await attendanceWorkbookBytes(await createMonthlyAttendanceWorkbook(data,'2026-11',now)),{type:'array'});
+  const sheet=saved.Sheets['Presenze mensili'];
+  assert.equal(sheet.F7.v,4.5);assert.equal(sheet.H7.v,1.5);assert.equal(sheet.I7.v,2.25);
+  assert.ok(!sheet.AG7.v.includes('STR 2,5'));assert.match(sheet.AG7.v,/P2\nSTR 1 ◷/);
+});

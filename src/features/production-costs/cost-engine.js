@@ -1,6 +1,5 @@
 import { costDayShifts } from "./hr-cost-calendar.js";
 // Shared deterministic accounting rules; null means unknown, never zero.
-import { historicalConsumption } from "./history.js";
 import { productionTurns,explicitOvertimeHours } from "./turns.js";
 import { laborRules, validateLaborRules, roundedHours, stationPaidHours, rulesSummary } from "./labor-rules.js";
 import { historicalStationTurns, historicalLabor,historyCalendar } from "./station-history.js";
@@ -10,7 +9,7 @@ import { materialBaseline,materialCode } from "./material-baseline.js";
 import { availableCosts } from "./available-costs.js";
 import { forecastOperations } from "./planned-timing.js";
 import { packagingBaseline, productDocuments, productRows } from "./packaging-evidence.js";
-import { materialConsumptionWithoutBulkTransfer } from "./material-consumption.js";
+import { materialConsumptionEvidence } from "./material-consumption.js";
 import { validateHistoryPeriod } from "./history-period.js";
 import {stationObjective} from "./station-objective.js";
 export const number = (v) => v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v)) ? Number(v) : null;
@@ -94,10 +93,10 @@ export function calculateRecord(evidence,configuration,adjustment={},commercial=
  const fillingHistoricalMode=Boolean(fillingContext?.policy)||rules.filling.basis==="historical_pieces";
  const fillingSettings=fillingContext?.policy?.settings||settings, fillingHistory=fillingContext?.history;
  const unitLabor=fillingHistoricalMode?fillingUnitLabor(fillingHistory,fillingSettings?.laborHourly):null;
- const recoveredConsumption=!evidence.bulkSl?.length?historicalConsumption(evidence):[];
+ const consumption=materialConsumptionEvidence(evidence),recoveredConsumption=consumption.recoveredRaw;
  const recoveredProducts=!evidence.productSl?.length?(evidence.historicalProductConsumption||[]).filter(x=>x.consumedAt).map(x=>({...x,unitCost:number(x.currentUnitCost)>0?Number(x.currentUnitCost):null})):[];
  const materialPlan=materialBaseline(evidence);
- const reconstructed=Boolean(materialPlan.recovered||(!evidence.baseline&&evidence.historicalBaseline)||recoveredConsumption.length||recoveredProducts.length);
+ const reconstructed=Boolean(materialPlan.recovered||(!evidence.baseline&&evidence.historicalBaseline)||recoveredConsumption.length||recoveredProducts.length||consumption.reconstructedPackaging);
  if(evidence.workspaceSnapshot)warnings.push("Riferimenti storici importati dalle conferme Workspace. Aggiornare MES e importare lo storico per tempi, stato attuale e consumi.");
  if(!evidence.baseline)warnings.push(evidence.historicalBaseline?"Preventivo ricostruito dalla revisione formula collegata, valorizzato ai costi ultimi disponibili; non è il preventivo economico originale.":"Preventivo originario non congelato: formula storica non ancora recuperata.");
  if(recoveredConsumption.length)warnings.push("Consumi recuperati dai prelievi scaricati in MES e valorizzati ai costi ultimi disponibili. Valorizzazione ricostruita, non prezzi storici dello SL.");
@@ -108,7 +107,7 @@ export function calculateRecord(evidence,configuration,adjustment={},commercial=
  const plannedMaterials=materialPlan.rows,plannedPackaging=packagingPlan.rows;
  if(materialPlan.recovered)warnings.push("Quantità formula mancanti recuperate dalla revisione collegata alla lavorazione e dalla quantità del lotto. Per i componenti assenti dal preventivo si usano i costi ultimi disponibili, non prezzi storici; i prezzi originali registrati restano prioritari. Il preventivo salvato resta invariato.");
  if(!plannedMaterials.length)warnings.push("Quantità formula non disponibili: manca un preventivo materiali utilizzabile o la revisione formula storica collegata. I consumi SL non vengono copiati nel preventivo.");
- const bulkMaterials=evidence.bulkSl?.length?materialConsumptionWithoutBulkTransfer(evidence,evidence.bulkSl.flatMap(x=>x.materials||[])):recoveredConsumption;
+ const bulkMaterials=consumption.raw;
  if(recoveredProducts.length)warnings.push("Bulk/confezionamento ricostruiti dagli impegni V4 marcati consumati: quantità fabbisogno e costi ultimi, non righe SL originali.");
  const forecast=forecastOperations(evidence),ops=forecast.operations;
  warnings.push(forecast.source);
@@ -193,9 +192,10 @@ export function calculateRecord(evidence,configuration,adjustment={},commercial=
  // when the same bulk production is already included in this order.
  const classifiedProducts=productRows(evidence);
  const transferredBulk=evidence.productSl?.length?classifiedProducts.find(x=>x.kind==="Bulk"):recoveredProducts.find(x=>x.kind==="Bulk");
- const recoveredPackaging=recoveredProducts.filter(x=>x.kind==="Packaging");
- const actualPackagingRows=evidence.productSl?.length?classifiedProducts.filter(m=>m.kind==="Packaging"):recoveredPackaging;
+ const actualPackagingRows=consumption.packaging;
  const actualPackagingCost=actualPackagingRows.length?materialCost(actualPackagingRows):filling.length?null:0;
+ const actualPackagingSummary=materialSummary(actualPackagingRows);
+ if(consumption.reconstructedPackaging)warnings.push("Packaging valorizzato separatamente dalle MP: prelievi MES scaricati prioritari sugli impegni ricostruiti. I costi ultimi non sono prezzi storici SL.");
  if(packagingPlan.recovered)warnings.push(evidence.historicalPackaging?.source||"Packaging preventivo ricostruito dalla distinta MES disponibile.");
  warnings.push(...(evidence.productSlRecovery?.warnings||[]));
  if(classifiedProducts.some(m=>m.kind==="Unknown"))warnings.push("Alcune righe SL non sono classificate come bulk o packaging: visibili nel dettaglio, escluse dalla valorizzazione packaging.");
@@ -252,7 +252,7 @@ export function calculateRecord(evidence,configuration,adjustment={},commercial=
  const actualObjective=oneStation?sumKnown(bulk.map(p=>p.actualGain)):null;
  const invoicedObjective=actualObjective!==null&&comparableCost!==null?actualObjective*invoicedQuantity/goodQuantity:null;
  if(bulk.length&&!oneStation)warnings.push("Margine per singola STATION non attribuibile: più STATION condividono il ricavo. Nessuna ripartizione automatica inventata.");
- return {...evidence,plannedPackaging,actualPackagingRows,configuration,phases,closed,warnings,forecastSource:forecast.source,reconstructed,recoveredConsumption,recoveredProducts,actualKnownSubtotal,plannedKnownSubtotal,plannedMaterialSummary,actualMaterialSummary,plannedMaterialCost,actualMaterialCost,plannedPackagingCost,actualPackagingCost,
+ return {...evidence,plannedPackaging,plannedMaterialRows:plannedMaterials,actualMaterialRows:bulkMaterials,actualPackagingRows,actualPackagingSummary,configuration,phases,closed,warnings,forecastSource:forecast.source,reconstructed,recoveredConsumption,recoveredProducts,actualKnownSubtotal,plannedKnownSubtotal,plannedMaterialSummary,actualMaterialSummary,plannedMaterialCost,actualMaterialCost,plannedPackagingCost,actualPackagingCost,
   ...objectiveView,adjustment,stationContext,stationHistory:historicalMode?history:null,stationHistoricalHourly:historicalMode?number(stationSettings?.laborHourly):null,
   fillingContext,fillingHistory:fillingHistoricalMode?fillingHistory:null,fillingHistoricalHourly:fillingHistoricalMode?number(fillingSettings?.laborHourly):null,
   fillingUnitLabor:unitLabor,

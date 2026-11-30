@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { calculateRecord, defaultSettings } from "../src/features/production-costs/cost-engine.js";
 import { historicalConsumption } from "../src/features/production-costs/history.js";
 import { displayRecord } from "../src/features/production-costs/cost-display.js";
+import {materialConsumptionEvidence} from "../src/features/production-costs/material-consumption.js";
 
 const settings={...defaultSettings(),laborHourly:20,mixingOperatorsCount:1};
 const works=[{id:1,machineId:7,phase:"Semilavorato",state:"Terminato",start:"2026-10-07T08:00:00",end:"2026-10-07T16:00:00",goodQuantity:1250,personnel:[]}];
@@ -23,12 +24,14 @@ test("existing mixed MES withdrawals value raw materials once and preserve sourc
 test("bulk is recognized without conventional codes while other material costs are preserved",()=>{
  const e={historicalProductConsumption:[{code:"CUSTOM-BULK",kind:"Bulk"},{code:"BOX",kind:"Packaging"}],
  historicalMaterials:[issue("CUSTOM-BULK",1,100),issue("BOX",10,2),issue("FP-RAW-INGREDIENT",2,5)]};
- assert.deepEqual(historicalConsumption(e).map(m=>m.code),["BOX","FP-RAW-INGREDIENT"]);
+ assert.deepEqual(historicalConsumption(e).map(m=>m.code),["FP-RAW-INGREDIENT"]);
+ assert.deepEqual(materialConsumptionEvidence(e).packaging.map(m=>m.code),["BOX"]);
 });
 test("product SL classification excludes the bulk transfer from material issues",()=>{
  const e={productSl:[{materials:[{code:"B",quantity:5,unitCost:10},{code:"P",quantity:10,unitCost:2}]}],
  historicalMaterials:[issue("R",3,4),issue("B",5,10),issue("P",10,2)]};
- assert.deepEqual(historicalConsumption(e).map(m=>m.code),["R","P"]);
+ assert.deepEqual(historicalConsumption(e).map(m=>m.code),["R"]);
+ assert.equal(materialConsumptionEvidence(e).packaging[0].quantity,10);
 });
 test("mixed frozen SL is filtered for valuation without changing its original rows or prices",()=>{
  const e={...evidence,bulkSl:[{materials:[{code:"MP1",quantity:2,unitCost:7},{code:"FP516",quantity:1250,unitCost:.691}]}]};

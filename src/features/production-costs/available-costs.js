@@ -11,7 +11,7 @@ export function availableCosts(r) {
  const phases=r.phases||[],bulk=phases.filter(p=>p.phase==="Semilavorato"),filling=phases.filter(p=>["Confezionamento","Astucciatura"].includes(p.phase));
  const values={plannedMaterialCost:r.plannedMaterialSummary?.value??r.plannedMaterialCost,actualMaterialCost:r.actualMaterialSummary?.value??r.actualMaterialCost,
   plannedPackagingCost:r.plannedPackagingCost??materials(r.plannedPackaging||packagingBaseline(r).rows),
-  actualPackagingCost:r.actualPackagingCost??materials(r.actualPackagingRows||(r.productSl?.length?productRows(r).filter(m=>m.kind==="Packaging"):(r.recoveredProducts||[]).filter(x=>x.kind==="Packaging")))};
+  actualPackagingCost:r.actualPackagingSummary?.value??r.actualPackagingCost??materials(r.actualPackagingRows||(r.productSl?.length?productRows(r).filter(m=>m.kind==="Packaging"):(r.recoveredProducts||[]).filter(x=>x.kind==="Packaging")))};
  for(const k of ["plannedLabor","actualLabor","plannedWash","actualWash"])values[k]=r[k]??sumAvailable(phases.map(p=>p[k]));
  values.lossCost=r.lossCost??sumAvailable(phases.flatMap(p=>p.lossesConfirmed?(p.losses||[]).map(l=>l.amount):[]));
  const bulkCost=side=>bulk.length?sumAvailable([values[side+"MaterialCost"],...bulk.flatMap(p=>[p[side+"Labor"],p[side+"Wash"]])]):null;

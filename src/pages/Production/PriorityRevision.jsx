@@ -4,6 +4,7 @@ import { ArrowRight, Bot, CalendarClock, Check, Search } from "lucide-react";
 import { useAuth } from "../../contexts/AuthContext";
 import PriorityRevisionSummary from "../../components/PriorityRevisionSummary";
 import { suggestMaterialDisengagements } from "./priority-material-suggestions";
+import { requestPriority, priorityReviewUrl } from "./priorityApi";
 import "./priority-revision.css";
 
 const number = new Intl.NumberFormat("it-IT", { useGrouping: 'always',  maximumFractionDigits: 6 });
@@ -47,10 +48,7 @@ export function PriorityRevisionForm({ token, compact = false, initialSearch }) 
   const latestId = params.get("revision");
   const invalidate = () => { setRevision(null); setProposal(null); setAcknowledged(false); setMessage(""); };
   async function request(action, extra = {}) {
-    const response = await fetch("/api/ai/assistant", { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify({ action, ...extra }) });
-    const data = await response.json();
-    if (!response.ok || data.success === false) throw new Error(data.error || data.message || "Operazione non riuscita.");
-    return data;
+    return requestPriority(token, action, extra);
   }
   async function run(fn) {
     if (lock.current) return;
@@ -60,8 +58,7 @@ export function PriorityRevisionForm({ token, compact = false, initialSearch }) 
   useEffect(() => {
     if (!latestId) return;
     let active = true;
-    fetch("/api/ai/assistant", { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify({ action: "priority_status", id: latestId }) })
-      .then(async response => { const data = await response.json(); if (!response.ok) throw new Error(data.error || "Revisione non disponibile"); return data; })
+    requestPriority(token, "priority_status", { id: latestId })
       .then(data => { if (active) setRevision(data); }).catch(e => { if (active) setError(e.message); });
     return () => { active = false; };
   }, [latestId, token]);
@@ -79,26 +76,21 @@ export function PriorityRevisionForm({ token, compact = false, initialSearch }) 
     const data = await request("priority_simulate", { input });
     setRevision(data); resultRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   }); }
-  function confirm() { return run(async () => {
-    let pending = proposal;
-    if (!pending) {
-      const data = await request("priority_propose", { input: { targetId: revision.id, expectedHash: revision.expectedHash } });
-      pending = data.controlledAction; setProposal(pending);
-    }
-    // User has explicitly reviewed and accepted this simulation; both paths use the same controlled action.
-    const result = await request("controlled_decide", { proposalId: pending.id, decision: "confirm" });
-    setMessage(result.answer); setProposal(null); setAcknowledged(false);
-    const state = await request("priority_status", { id: revision.id }); setRevision(state);
+  function prepareConfirmation() { return run(async () => {
+    const data = await request("priority_propose", { input: { targetId: revision.id, expectedHash: revision.expectedHash } });
+    priorityReviewUrl(data.controlledAction);
+    setProposal(data.controlledAction);
+    setMessage("Proposta preparata. Nessun impegno modificato: apri il riepilogo sicuro e conferma personalmente in Workspace.");
   }); }
   return <div className="priority-page" data-screen-code="produzione.revisione_priorita" aria-busy={busy}>
     <section className="priority-intro">{!compact && <><CalendarClock size={26} aria-hidden="true" /><div><h2>Cambia priorità con una revisione coordinata</h2><p>Seleziona la lavorazione, scegli i materiali da recuperare e verifica le conseguenze prima di confermare. Nessun avvio automatico.</p></div></>}<button type="button" className="secondary-action" disabled={busy} onClick={() => run(async () => setHistory((await request("priority_history")).revisions))}>Storico revisioni</button></section>
     {error ? <div role="alert" className="priority-error">{error}</div> : null}
     {message ? <p role="status" className="priority-notice">{message}</p> : null}
     <fieldset disabled={busy || Boolean(proposal)} className="priority-section"><legend><span>1</span> Lavorazione da anticipare</legend>
-      <form className="priority-search" onSubmit={e => { e.preventDefault(); run(async () => { invalidate(); setSelected(null); setMaterials([]); setOrders((await request("priority_lookup", { query })).orders); }); }}>
-        <label>Cerca RdP, OP, OCT o prodotto<input value={query} onChange={e => setQuery(e.target.value)} placeholder="Es. RDP160 o FPCOM55" /></label><button type="submit" className="primary-action" disabled={query.trim().length < 2}><Search size={17} /> Cerca lavorazione</button>
+      <form className="priority-search" onSubmit={e => { e.preventDefault(); run(async () => { invalidate(); setSelected(null); setMaterials([]); setOrders([]); const found = (await request("priority_lookup", { query })).orders; setOrders(found); if (!found.length) setMessage("Nessuna lavorazione trovata. Cerca il numero RdP completo (es. RDP85), l’OCT o il prodotto; l’OP MES è indicato nei risultati."); }); }}>
+        <label>Cerca RdP, OCT o prodotto<input value={query} onChange={e => setQuery(e.target.value)} placeholder="Es. RDP85 o FP502" /></label><button type="submit" className="primary-action" disabled={query.trim().length < 2}><Search size={17} /> Cerca lavorazione</button>
       </form>
-      {orders.length ? <div className="priority-table priority-order-list" role="region" aria-label="Lavorazioni trovate" tabIndex={0}><table><thead><tr><th>OP / OCT</th><th>Prodotto / cliente</th><th>Quantità</th><th>Selezione</th></tr></thead><tbody>{orders.map(o => <tr key={o.orderId} aria-selected={selected?.orderId === o.orderId}><td><strong>{o.orderNumber}</strong><small>{o.oct}</small></td><td>{o.product}<small>{o.customer}</small></td><td>{number.format(o.quantity)}</td><td><button type="button" className="secondary-action" onClick={() => choose(o)}>{selected?.orderId === o.orderId ? "Selezionata" : "Seleziona"}</button></td></tr>)}</tbody></table></div> : null}
+      {orders.length ? <div className="priority-table priority-order-list" role="region" aria-label="Lavorazioni trovate" tabIndex={0}><table><thead><tr><th>RdP / OP / OCT</th><th>Prodotto / cliente</th><th>Quantità</th><th>Selezione</th></tr></thead><tbody>{orders.map(o => <tr key={o.orderId} aria-selected={selected?.orderId === o.orderId}><td><strong>{o.orderNumber}</strong><small>OP {o.orderId}</small><small>{o.oct}</small></td><td>{o.product}<small>{o.customer}</small></td><td>{number.format(o.quantity)}</td><td><button type="button" className="secondary-action" onClick={() => choose(o)}>{selected?.orderId === o.orderId ? "Selezionata" : "Seleziona"}</button></td></tr>)}</tbody></table></div> : null}
       {selected ? <div className="priority-selected"><Check size={19} /><strong>{selected.orderNumber} · {selected.product}</strong><small>Identificativo MES: {selected.orderId}</small></div> : <p className="priority-help">Seleziona l’OP preciso: una RdP può contenere più lavorazioni con suffissi diversi. Gli OCT non ancora confermati devono prima generare gli OP dal Workbench.</p>}
     </fieldset>
     {selected ? <fieldset disabled={busy || Boolean(proposal)} className="priority-section"><legend><span>2</span> Materiali e nuova priorità</legend>
@@ -128,8 +120,8 @@ export function PriorityRevisionForm({ token, compact = false, initialSearch }) 
     </fieldset> : null}
     <section className="priority-section" ref={resultRef}><h2><span className="priority-step">3</span> Conseguenze e conferma</h2>
       {revision ? <><PriorityRevisionSummary revision={revision} />
-        {proposal ? <button type="button" className="secondary-action" disabled={busy} onClick={() => run(async () => { setRevision(await request("priority_status", { id: revision.id })); setProposal(null); setAcknowledged(false); })}>Verifica esito prima di riprovare</button> : null}
-        {revision.status === "PROPOSED" ? <div className="priority-confirm"><label><input type="checkbox" checked={acknowledged} disabled={busy || revision.confirmable === false} onChange={e => setAcknowledged(e.target.checked)} /> Ho verificato materiali sottratti, scoperti e nuove date delle lavorazioni coinvolte.</label><p>La conferma aggiorna gli impegni e il planning MES e riallinea i fabbisogni Workspace. Non genera nuovi OP né avvia produzioni.</p><button type="button" className="primary-action" disabled={busy || !acknowledged || revision.confirmable === false} onClick={confirm}>Conferma riallocazione e ripianifica</button></div> : <button type="button" className="secondary-action" disabled={busy} onClick={() => run(async () => setRevision(await request("priority_status", { id: revision.id })))}>Verifica esito / completa allineamento</button>}
+        {proposal ? <div className="priority-confirm"><a className="primary-action" href={priorityReviewUrl(proposal)} target="_blank" rel="noopener noreferrer">Apri conferma sicura Workspace</a><button type="button" className="secondary-action" disabled={busy} onClick={() => run(async () => { setRevision(await request("priority_status", { id: revision.id })); setProposal(null); setAcknowledged(false); })}>Verifica esito prima di riprovare</button></div> : null}
+        {revision.status === "PROPOSED" ? <div className="priority-confirm"><label><input type="checkbox" checked={acknowledged} disabled={busy || Boolean(proposal) || revision.confirmable === false} onChange={e => setAcknowledged(e.target.checked)} /> Ho verificato materiali sottratti, scoperti e nuove date delle lavorazioni coinvolte.</label><p>La conferma personale nel riepilogo sicuro aggiorna gli impegni e il planning MES e riallinea i fabbisogni Workspace. Non genera nuovi OP né avvia produzioni.</p><button type="button" className="primary-action" disabled={busy || Boolean(proposal) || !acknowledged || revision.confirmable === false} onClick={prepareConfirmation}>Prepara conferma riallocazione</button></div> : <button type="button" className="secondary-action" disabled={busy} onClick={() => run(async () => setRevision(await request("priority_status", { id: revision.id })))}>Verifica esito</button>}
       </> : <p className="priority-help">La simulazione mostrerà qui il confronto prima/dopo, i fabbisogni e le lavorazioni da ripianificare.</p>}
     </section>
     {history.length ? <section className="priority-section"><h2>Le tue revisioni recenti</h2><p>Apri una revisione per verificarne l’esito tra Workspace e MES.</p><div className="priority-table"><table><thead><tr><th>Revisione</th><th>Lavorazione</th><th>Stato MES</th><th>Dettaglio</th></tr></thead><tbody>{history.map(h => <tr key={h.id}><td>{h.number}</td><td>{h.snapshot.input.orderNumber}</td><td>{h.status === "MES_APPLIED" ? "Applicata in MES" : "Da confermare"}</td><td><button type="button" className="secondary-action" disabled={busy} onClick={() => run(async () => { setRevision(await request("priority_status", { id: h.id })); setAcknowledged(false); setProposal(null); })}>Apri revisione</button></td></tr>)}</tbody></table></div></section> : null}

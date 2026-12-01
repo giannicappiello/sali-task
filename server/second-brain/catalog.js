@@ -122,6 +122,8 @@ export function createBrainCatalog(auth) {
   if (controlled.MES_PRIORITY_REVISE) {
     tools.MES_PRIORITY_LOOKUP = read('Cerca produzioni per revisione priorita.', querySchema, input => priorityCall(auth, 'lookup', input));
     tools.MES_PRIORITY_MATERIALS = read('Legge materiali e impegni di un ordine.', objectSchema({ orderNumber: { type: 'string', minLength: 1, maxLength: 80 } }, ['orderNumber']), input => priorityCall(auth, 'materials', input));
+    tools.MES_PRIORITY_STATUS = read('Legge una propria revisione priorita senza applicare trasferimenti o riconciliazioni.', idSchema, input => priorityCall(auth, 'get', input));
+    tools.MES_PRIORITY_HISTORY = read('Legge lo storico delle proprie revisioni priorita senza modificarle.', objectSchema(), () => priorityCall(auth, 'history'));
     tools.MES_PRIORITY_SIMULATE = { ...read('Simula priorita e riallocazioni; nessuna applicazione.', priorityRequestSchema, input => simulatePriority(auth, input)), effect: 'preview' };
   }
   if (controlled.MES_MATERIAL_REALLOCATE) tools.MES_MATERIAL_ALLOCATION_PREVIEW = read('Legge anteprima materiali prima di una proposta.', materialLookupSchema, input => previewMaterialReallocation(auth, input));

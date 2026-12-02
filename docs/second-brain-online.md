@@ -24,7 +24,8 @@ Non occorrono Node.js, pacchetti o script sui PC. La prima associazione deve ess
 
 - OAuth authorization code con PKCE S256, audience vincolata all'endpoint, risposta con `iss`, codice monouso di due minuti, token di accesso di 15 minuti, refresh monouso e connessione revocabile di 30 giorni.
 - Sono accettati solo i documenti CIMD ufficiali e stabili di ChatGPT e Codex, recuperati senza redirect. I callback devono corrispondere ai metadati ufficiali; soltanto i callback loopback possono variare porta.
-- Il consenso richiede un nuovo login Workspace dedicato al connettore. La sessione non viene condivisa con il browser, prevenendo conflitti nella rotazione del refresh token.
+- Il consenso richiede un nuovo login Workspace dedicato al connettore. La sessione non viene condivisa con il browser, prevenendo conflitti nella rotazione del refresh token. “Esci da questo dispositivo” termina solo la sessione Workspace del dispositivo; “Esci da tutti i dispositivi” interrompe anche Second Brain. Resta disponibile la revoca esplicita nella pagina Second Brain. Una sessione già invalidata richiede un nuovo consenso, non viene ricreata dal server.
+- Durante il rinnovo, letture simultanee riusano la sessione salvata dal titolare del lock. Un timeout, un limite temporaneo o un guasto del fornitore non vengono presentati come una credenziale revocata.
 - Le credenziali di sessione sono cifrate sul server con AES-GCM e legate a connessione, utente e client. Le tabelle sono riservate al servizio; non sono leggibili dall'utente autenticato o dal modello. Nessuna password è conservata.
 - Lo scambio dei codici e la rotazione dei token sono una singola transazione. Ogni chiamata ricontrolla identità e permessi Workspace correnti. La revoca interrompe l'uso del collegamento.
 - Il client MCP riceve solo token opachi del connettore, mai i token Supabase. Non sono esposti strumenti SQL o di conferma diretta.

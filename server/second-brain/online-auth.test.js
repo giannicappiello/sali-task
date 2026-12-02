@@ -1,7 +1,7 @@
 /* global process, Buffer */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {validRedirect,redirectMatches,clientMetadata,authorizationInput,challenge,seal,unseal,exchangeToken,grantConnection,RESOURCE} from './online-auth.js';
+import {validRedirect,redirectMatches,clientMetadata,authorizationInput,challenge,seal,unseal,exchangeToken,grantConnection,remoteSession,RESOURCE} from './online-auth.js';
 
 test('redirects accept official OpenAI and bound loopback callbacks only',()=>{
  for(const uri of ['https://evil.test/callback','http://localhost.evil.test/callback','http://127.0.0.1/other','http://name:pass@127.0.0.1/callback','http://127.0.0.1/callback?redirect=https://evil.test','file:///callback','https://chatgpt.com.evil.test/connector_platform_oauth_redirect'])assert.equal(validRedirect(uri),false);
@@ -44,3 +44,70 @@ test('connection accepts opaque Supabase refresh tokens without assuming their l
   await assert.rejects(grantConnection(auth,input,''));assert.equal(saved.length,2);
  }finally{if(previous===undefined)delete process.env.SUPABASE_SERVICE_ROLE_KEY;else process.env.SUPABASE_SERVICE_ROLE_KEY=previous;}
 });
+
+function sessionFixture({expired=true}={}){
+ const aad='connection|owner|client';
+ const sealed=token=>seal({accessToken:token,refreshToken:'fixture-refresh',authUserId:'auth-user'},aad);
+ const row={id:'connection',user_id:'owner',auth_user_id:'auth-user',client_id:'client',expires_at:new Date(Date.now()+3600000).toISOString(),session_expires_at:new Date(Date.now()+(expired?-1:3600000)).toISOString(),session_sealed:sealed('old'),revoked_at:null,refresh_lock:null,refresh_lock_until:null};
+ const admin={from:table=>{
+  let patch;const filters=[];
+  const apply=()=>{
+   if(table==='second_brain_oauth_tokens')return {data:{expires_at:row.expires_at,connection_id:row.id}};
+   if(filters.some(pred=>!pred(row)))return {data:null};
+   if(patch)Object.assign(row,patch);
+   return {data:{...row}};
+  };
+  const chain={
+   select:()=>chain,update:value=>{patch=value;return chain;},
+   eq:(key,value)=>{filters.push(r=>r[key]===value);return chain;},
+   is:(key,value)=>{filters.push(r=>r[key]===value);return chain;},
+   gt:(key,value)=>{filters.push(r=>r[key]>value);return chain;},
+   or:()=>{filters.push(r=>r.refresh_lock_until===null||Date.parse(r.refresh_lock_until)<Date.now());return chain;},
+   maybeSingle:async()=>apply(),then:resolve=>resolve(apply())
+  };
+  return chain;
+ }};
+ const success=()=>Response.json({user:{id:'auth-user'},access_token:'new',refresh_token:'new-refresh',expires_in:3600});
+ return {admin,row,success};
+}
+async function withFixtureKey(fn){
+ const previous=process.env.SUPABASE_SERVICE_ROLE_KEY;
+ process.env.SUPABASE_SERVICE_ROLE_KEY='fixture-only';
+ try{await fn();}finally{if(previous===undefined)delete process.env.SUPABASE_SERVICE_ROLE_KEY;else process.env.SUPABASE_SERVICE_ROLE_KEY=previous;}
+}
+const fixtureBearer='a'.repeat(43);
+
+test('simultaneous reads after Workspace expiry reuse one saved session rotation',()=>withFixtureKey(async()=>{
+ const {admin,row,success}=sessionFixture();let calls=0;
+ let started,finish;const pending=new Promise(resolve=>{finish=resolve;});
+ const providerStarted=new Promise(resolve=>{started=resolve;});
+ const transport=async()=>{calls++;started();await pending;return success();};
+ const first=remoteSession(fixtureBearer,admin,transport);await providerStarted;
+ const second=remoteSession(fixtureBearer,admin,transport,async()=>{finish();await first;});
+ const results=await Promise.all([first,second]);
+ assert.equal(calls,1);assert.deepEqual(results.map(r=>r.token),['new','new']);assert.equal(row.refresh_lock,null);
+ assert.equal((await remoteSession(fixtureBearer,admin,()=>assert.fail('unnecessary refresh'))).token,'new');
+}));
+
+test('transient Workspace error does not request reauthentication; a removed session does',()=>withFixtureKey(async()=>{
+ const {admin,row}=sessionFixture();
+ for(const status of [429,503]){
+  await assert.rejects(remoteSession(fixtureBearer,admin,async()=>Response.json({code:'unexpected_failure'},{status})),{status:503});
+  assert.equal(row.refresh_lock,null);
+ }
+ await assert.rejects(remoteSession(fixtureBearer,admin,async()=>{throw new Error('network');}),{status:503});
+ await assert.rejects(remoteSession(fixtureBearer,admin,async()=>Response.json({error_code:'refresh_token_not_found'},{status:400})),{status:401});
+ assert.equal(row.refresh_lock,null);
+}));
+
+test('a session revoked while refreshing stays revoked and no new session is returned',()=>withFixtureKey(async()=>{
+ const {admin,row,success}=sessionFixture();const sealed=row.session_sealed;
+ await assert.rejects(remoteSession(fixtureBearer,admin,async()=>{row.revoked_at=new Date().toISOString();return success();}),{status:401});
+ assert.equal(row.session_sealed,sealed);assert.equal(row.refresh_lock,null);
+ await assert.rejects(remoteSession(fixtureBearer,admin,()=>assert.fail('revoked connection must not call provider')),{status:401});
+}));
+
+test('expired consent is not renewed',()=>withFixtureKey(async()=>{
+ const {admin,row}=sessionFixture();row.expires_at=new Date(Date.now()-1000).toISOString();
+ await assert.rejects(remoteSession(fixtureBearer,admin,()=>assert.fail('expired grant must not call provider')),{status:401});
+}));

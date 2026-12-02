@@ -63,30 +63,73 @@ export async function exchangeToken(body,admin=adminClient()){
  const result=await admin.rpc('second_brain_exchange_oauth',{p_grant:body.grant_type,p_hash:hash(credential),p_client:body.client_id,p_redirect:body.redirect_uri||'',p_challenge:body.code_verifier?challenge(body.code_verifier):'',p_resource:RESOURCE,p_access_hash:hash(access),p_refresh_hash:hash(refresh)});
  if(result.error)throw fail('invalid_grant');return {access_token:access,refresh_token:refresh,token_type:'Bearer',expires_in:900,scope:'second_brain offline_access'};
 }
-export async function remoteSession(bearer,admin=adminClient(),transport=fetch){
+const activeConnection=connection=>{
+ if(!connection||connection.revoked_at||!(Date.parse(connection.expires_at)>Date.now()))throw fail('Collegamento revocato o scaduto.',401);
+ return connection;
+};
+const refreshSoon=connection=>!(Date.parse(connection.session_expires_at)>Date.now()+90000);
+const retryableRefreshError=()=>fail('Rinnovo Workspace temporaneamente non disponibile. Riprovare.',503);
+const loadConnection=async(admin,id)=>activeConnection(check(await admin.from('second_brain_connections').select('*').eq('id',id).maybeSingle()));
+
+async function refreshWorkspaceSession(connection,session,transport){
+ let response;
+ try{
+  response=await transport(process.env.SUPABASE_URL+'/auth/v1/token?grant_type=refresh_token',{method:'POST',redirect:'error',signal:AbortSignal.timeout(20000),headers:{apikey:process.env.SUPABASE_ANON_KEY||process.env.VITE_SUPABASE_ANON_KEY,'Content-Type':'application/json','X-Supabase-Api-Version':'2024-01-01'},body:JSON.stringify({refresh_token:session.refreshToken})});
+ }catch{throw retryableRefreshError();}
+ const fresh=await response.json().catch(()=>null);
+ if(!response.ok){
+  const code=fresh?.error_code??fresh?.code??fresh?.error;
+  if(response.status>=400&&response.status<500&&response.status!==429&&['refresh_token_not_found','refresh_token_already_used','session_not_found','session_expired','invalid_grant','user_not_found','user_banned'].includes(code)){
+   throw fail('La sessione dedicata Workspace non è più valida. Ricollega Second Brain.',401);
+  }
+  throw retryableRefreshError();
+ }
+ if(!fresh?.user?.id)throw retryableRefreshError();
+ if(fresh.user.id!==connection.auth_user_id)throw fail('Identita del collegamento non valida.',401);
+ const expiry=Number(fresh.expires_in);
+ if(typeof fresh.access_token!=='string'||!fresh.access_token||typeof fresh.refresh_token!=='string'||!fresh.refresh_token||!Number.isFinite(expiry)||expiry<=0||expiry>86400)throw retryableRefreshError();
+ return {session:{accessToken:fresh.access_token,refreshToken:fresh.refresh_token,authUserId:fresh.user.id}, expiresAt:new Date(Date.now()+expiry*1000).toISOString()};
+}
+
+export async function remoteSession(bearer,admin=adminClient(),transport=fetch,pause=ms=>new Promise(resolve=>setTimeout(resolve,ms))){
  if(!/^[A-Za-z0-9_-]{43}$/.test(bearer||''))throw fail('Collegamento richiesto.',401);
  const token=check(await admin.from('second_brain_oauth_tokens').select('connection_id,expires_at,consumed_at').eq('hash',hash(bearer)).eq('kind','access').maybeSingle());
- if(!token||token.consumed_at||Date.parse(token.expires_at)<=Date.now())throw fail('Collegamento scaduto.',401);
- let connection=check(await admin.from('second_brain_connections').select('*').eq('id',token.connection_id).maybeSingle());
- if(!connection||connection.revoked_at||Date.parse(connection.expires_at)<=Date.now())throw fail('Collegamento revocato.',401);
+ if(!token||token.consumed_at||!(Date.parse(token.expires_at)>Date.now()))throw fail('Collegamento scaduto.',401);
+ let connection=await loadConnection(admin,token.connection_id);
  const aad=connection.id+'|'+connection.user_id+'|'+connection.client_id;
  let session=unseal(connection.session_sealed,aad);
- if(Date.parse(connection.session_expires_at)<Date.now()+90000){
+ if(session.authUserId!==connection.auth_user_id)throw fail('Identita del collegamento non valida.',401);
+ if(refreshSoon(connection)){
   const lock=randomUUID();
-  const owned=check(await admin.from('second_brain_connections').update({refresh_lock:lock,refresh_lock_until:new Date(Date.now()+30000).toISOString()}).eq('id',connection.id).is('revoked_at',null).or(`refresh_lock_until.is.null,refresh_lock_until.lt.${new Date().toISOString()}`).select('*').maybeSingle());
-  if(!owned)throw fail('Aggiornamento collegamento in corso. Riprovare.',503);
-  connection=owned;session=unseal(connection.session_sealed,aad);
-  try{
-   // A distinct Supabase login session is created during consent. It is never
-   // shared with the browser's normal Workspace session or another connection.
-   if(Date.parse(connection.session_expires_at)<Date.now()+90000){
-    const response=await transport(process.env.SUPABASE_URL+'/auth/v1/token?grant_type=refresh_token',{method:'POST',redirect:'error',signal:AbortSignal.timeout(20000),headers:{apikey:process.env.SUPABASE_ANON_KEY||process.env.VITE_SUPABASE_ANON_KEY,'Content-Type':'application/json'},body:JSON.stringify({refresh_token:session.refreshToken})});
-    if(!response.ok)throw fail('Ripetere il collegamento personale.',401);const fresh=await response.json();
-    if(fresh.user?.id!==connection.auth_user_id||!fresh.access_token||!fresh.refresh_token)throw fail('Identita del collegamento non valida.',401);
-    session={accessToken:fresh.access_token,refreshToken:fresh.refresh_token,authUserId:fresh.user.id};
-    check(await admin.from('second_brain_connections').update({session_sealed:seal(session,aad),session_expires_at:new Date(Date.now()+fresh.expires_in*1000).toISOString()}).eq('id',connection.id).eq('refresh_lock',lock).is('revoked_at',null));
+  const owned=check(await admin.from('second_brain_connections').update({refresh_lock:lock,refresh_lock_until:new Date(Date.now()+30000).toISOString()}).eq('id',connection.id).is('revoked_at',null).gt('expires_at',new Date().toISOString()).or(`refresh_lock_until.is.null,refresh_lock_until.lt.${new Date().toISOString()}`).select('*').maybeSingle());
+  if(owned){
+   try{
+    connection=activeConnection(owned);
+    session=unseal(connection.session_sealed,aad);
+    if(session.authUserId!==connection.auth_user_id)throw fail('Identita del collegamento non valida.',401);
+    if(refreshSoon(connection)){
+     const fresh=await refreshWorkspaceSession(connection,session,transport);
+     const saved=check(await admin.from('second_brain_connections').update({session_sealed:seal(fresh.session,aad),session_expires_at:fresh.expiresAt}).eq('id',connection.id).eq('refresh_lock',lock).is('revoked_at',null).gt('expires_at',new Date().toISOString()).select('*').maybeSingle());
+     if(!saved){
+      await loadConnection(admin,connection.id);
+      throw retryableRefreshError();
+     }
+     connection=activeConnection(saved);
+     session=fresh.session;
+    }
+   }finally{
+    await admin.from('second_brain_connections').update({refresh_lock:null,refresh_lock_until:null}).eq('id',connection.id).eq('refresh_lock',lock);
    }
-  }finally{await admin.from('second_brain_connections').update({refresh_lock:null,refresh_lock_until:null}).eq('id',connection.id).eq('refresh_lock',lock);}
+  }else{
+   // Another request owns the rotation. Read its committed session instead of reusing its refresh token.
+   for(const delay of [0,100,250,500,900]){
+    if(delay)await pause(delay);
+    connection=await loadConnection(admin,token.connection_id);
+    if(!refreshSoon(connection))break;
+   }
+   if(refreshSoon(connection))throw retryableRefreshError();
+   session=unseal(connection.session_sealed,aad);
+  }
  }
  if(session.authUserId!==connection.auth_user_id)throw fail('Identita del collegamento non valida.',401);
  return {token:session.accessToken,userId:connection.user_id,connectionId:connection.id};

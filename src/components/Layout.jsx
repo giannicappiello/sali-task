@@ -687,7 +687,10 @@ function Layout() {
               <span className="profile-department">{(profile?.reparti_multipli || []).map((department) => department.nome).filter(Boolean).join(", ") || "Reparti non impostati"}</span>
             </div>
 
-            <button className="logout-btn" onClick={signOut}><LogOut size={18} />Esci</button>
+            <button type="button" className="logout-btn" onClick={() => signOut()}><LogOut size={18} />Esci da questo dispositivo</button>
+            <button type="button" className="logout-btn" onClick={() => {
+              if (window.confirm("Vuoi uscire da tutti i dispositivi? Verrà interrotto anche il collegamento Second Brain.")) void signOut("global");
+            }}>Esci da tutti i dispositivi</button>
           </div>
         </div>
       </aside>

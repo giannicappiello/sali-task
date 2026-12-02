@@ -317,11 +317,11 @@ export function AuthProvider({ children }) {
     return { success: true, data };
   }
 
-  async function signOut() {
+  async function signOut(scope = "local") {
     if (profile?.id) await supabase.from("utenti").update({ last_seen: null }).eq("id", profile.id);
     currentAuthId.current = null;
     loadGeneration.current += 1;
-    await supabase.auth.signOut();
+    await supabase.auth.signOut({ scope: scope === "global" ? "global" : "local" });
     setSession(null);
     setAuthUser(null);
     setProfile(null);

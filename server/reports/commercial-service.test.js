@@ -4,7 +4,7 @@ import {createHash} from 'node:crypto';
 import {Buffer} from 'node:buffer';
 import {PDFDocument} from 'pdf-lib';
 import {AGENTS,POLICY_HASH,resolveRecipients,buildReportManifest,recipientsFingerprint} from './commercial-policy.js';
-import {reportArtifact,triggerMonthlyReports,dispatchCommercialReports,authorizeReportResend} from './commercial-service.js';
+import {reportArtifact,reportTemplate,triggerMonthlyReports,dispatchCommercialReports,authorizeReportResend} from './commercial-service.js';
 import {claimCommercialEmail} from './commercial-worker.js';
 
 function fixture() {
@@ -144,4 +144,28 @@ test('worker per-message uncertainty is not reported as completed dispatch',asyn
   if(oldUrl===undefined)delete env.ARUBA_EMAIL_WORKER_URL;else env.ARUBA_EMAIL_WORKER_URL=oldUrl;
   if(oldSecret===undefined)delete env.ARUBA_EMAIL_WORKER_SECRET;else env.ARUBA_EMAIL_WORKER_SECRET=oldSecret;
  }
+});
+
+test('template lookup refuses a different owner, suspended delegation or missing originals', async()=>{
+ const f=fixture();
+ f.db.tables.commercial_report_template_assets=[];
+ await assert.rejects(()=>reportTemplate({...f.auth,profile:{...f.auth.profile,id:'other'}},{batchId:'batch'}),{status:403});
+ f.db.tables.commercial_report_settings[0].enabled=false;
+ await assert.rejects(()=>reportTemplate(f.auth,{batchId:'batch'}),{status:403});
+ f.db.tables.commercial_report_settings[0].enabled=true;
+ await assert.rejects(()=>reportTemplate(f.auth,{batchId:'batch'}),{status:503});
+ f.db.tables.commercial_report_template_assets=[{filename:'Template_Modello.docx',content_base64:'AAAA'}];
+ await assert.rejects(()=>reportTemplate(f.auth,{batchId:'batch',filename:'Template_Modello.docx',part:0}),/Integrità/);
+ assert.equal(f.db.tables.commercial_report_files.length,0);
+ assert.equal(f.db.tables.commercial_report_emails.length,0);
+});
+
+test('missing official template prevents a new monthly dispatch, without creating an empty batch',async()=>{
+ const f=fixture();
+ f.db.tables.commercial_report_batches=[];
+ f.db.tables.commercial_report_template_assets=[];
+ f.db.tables.commercial_report_settings[0].delivery_day=2;
+ await assert.rejects(()=>triggerMonthlyReports(f.db,{now:new Date('2026-12-02T09:00:00Z'),fetchImpl:()=>assert.fail('must not dispatch')}),{status:503});
+ assert.equal(f.db.tables.commercial_report_batches.length,0);
+ assert.equal(f.db.tables.commercial_report_emails.length,0);
 });

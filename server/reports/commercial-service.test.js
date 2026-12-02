@@ -6,6 +6,8 @@ import {PDFDocument} from 'pdf-lib';
 import {AGENTS,POLICY_HASH,resolveRecipients,buildReportManifest,recipientsFingerprint} from './commercial-policy.js';
 import {reportArtifact,reportTemplate,triggerMonthlyReports,dispatchCommercialReports,authorizeReportResend} from './commercial-service.js';
 import {claimCommercialEmail} from './commercial-worker.js';
+import {commercialReportTools} from '../second-brain/commercial-report-tools.js';
+import {handleSecondBrain} from '../second-brain/handler.js';
 
 function fixture() {
   const users=AGENTS.map((a,i)=>({id:'u'+i,attivo:true,email:`agent${i}@example.test`,responsabile_utente_id:i>=10&&i!==11?'u11':null}));
@@ -113,6 +115,33 @@ test('status exposes received and missing chunks without revealing contents or s
  assert.deepEqual(result.missing[0].receivedParts,[0,2]);
  assert.deepEqual(result.missing[0].missingParts,[1]);
  assert.equal(result.missing[1].total,null);assert.equal(f.db.queueCalls,0);
+});
+
+test('dedicated status action is read-only, scoped to active owner and equivalent to legacy status',async()=>{
+ const f=fixture(), batchId='1c808f80-81eb-4cbc-ae91-85e48fa84285';
+ f.batch.id=batchId;
+ f.auth.capabilities={internal_data:true,role_ai_level:'conferma'};
+ const key=f.manifest[0].key;
+ f.db.tables.commercial_report_chunks=[{batch_id:batchId,artifact_key:key,part:0,total:2,base64:'YQ=='}];
+ const catalog=await handleSecondBrain({method:'POST',body:{action:'catalog'}},{authorize:async()=>f.auth,catalog:commercialReportTools});
+ const status=catalog.tools.find(({name})=>name==='COMMERCIAL_REPORT_STATUS');
+ assert.equal(status.effect,'read');assert.equal(status.annotations.readOnlyHint,true);
+ assert.deepEqual(Object.keys(status.inputSchema.properties),['batchId']);
+ assert.equal(catalog.tools.find(({name})=>name==='COMMERCIAL_REPORT_ARTIFACT').annotations.readOnlyHint,false);
+ const tool=commercialReportTools(f.auth).COMMERCIAL_REPORT_STATUS;
+ const before=structuredClone(f.db.tables);
+ const snapshot=await tool.execute({batchId});
+ assert.deepEqual(snapshot,await reportArtifact(f.auth,{batchId,action:'status'}));
+ assert.deepEqual(snapshot.missing[0].receivedParts,[0]);
+ assert.deepEqual(snapshot.missing[0].missingParts,[1]);
+ assert.equal(JSON.stringify(snapshot).includes('YQ=='),false);
+ assert.deepEqual(f.db.tables,before);assert.equal(f.db.queueCalls,0);
+ await assert.rejects(()=>handleSecondBrain({method:'POST',body:{action:'call',name:'COMMERCIAL_REPORT_STATUS',arguments:{batchId,action:'finalize'}}},{authorize:async()=>f.auth,catalog:commercialReportTools}),{status:400});
+ await assert.rejects(()=>tool.execute({batchId:'other-batch'}),{status:404});
+ f.db.tables.commercial_report_settings[0].enabled=false;
+ await assert.rejects(()=>tool.execute({batchId}),{status:403});
+ f.db.tables.commercial_report_settings[0].enabled=true;
+ await assert.rejects(()=>commercialReportTools({...f.auth,profile:{...f.auth.profile,id:'other-owner'}}).COMMERCIAL_REPORT_STATUS.execute({batchId}),{status:403});
 });
 
 test('late PDF finalization schedules delivery on the 11th and in subsequent months',async()=>{

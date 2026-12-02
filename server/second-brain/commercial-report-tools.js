@@ -1,14 +1,15 @@
 import { objectSchema,uuidSchema } from './schema.js';
 import { canReadModule } from '../ai/operational-read.js';
 import { AGENTS,must,requireThat } from '../reports/commercial-policy.js';
-import { reportPlan,reportArtifact,reportTemplate } from '../reports/commercial-service.js';
+import { reportPlan,reportArtifact,reportStatus,reportTemplate } from '../reports/commercial-service.js';
 
 export function commercialReportTools(auth) {
   if(!canReadModule(auth,['crm_b2b'])||auth.profile.ruoli?.amministratore_workspace!==true)return {};
   return {
     COMMERCIAL_REPORT_PLAN:{effect:'read',description:'Legge il piano report mensile autorizzato, i 14 agenti, i contatti e lo stato dei lotti. Non attiva né invia nulla.',inputSchema:objectSchema(),execute:()=>reportPlan(auth)},
     COMMERCIAL_REPORT_TEMPLATE:{effect:'read',description:'Verifica e legge gli originali Word della skill Progre AI per il lotto mensile attivo del titolare. Passa solo batchId per manifest, SHA-256 e numero di parti; poi filename e part (da zero) per scaricare frammenti base64. Non crea report e non invia email.',inputSchema:objectSchema({batchId:uuidSchema,filename:{type:'string',enum:['Template_Modello.docx','Template_Istruzioni.docx']},part:{type:'integer',minimum:0,maximum:9}},['batchId']),execute:input=>reportTemplate(auth,input)},
-    COMMERCIAL_REPORT_ARTIFACT:{effect:'artifact',description:'Carica SOLO i PDF elencati nel manifest del lotto mensile già approvato e attivo dal titolare in Workspace. Non modifica dati aziendali e non consente destinatari liberi. Quando tutti i PDF sono verificati, accoda gli invii: ogni agente il proprio; responsabili solo la propria squadra; alle due caselle centrali tutti gli individuali e i consolidati PR/PH. Leggere status prima di ritentare; queued non significa sent. Senza delega attiva rifiuta ogni caricamento.',inputSchema:objectSchema({
+    COMMERCIAL_REPORT_STATUS:{effect:'read',description:'Verifica in sola lettura lo stato del lotto mensile del titolare: PDF verificati, parti mancanti e ricevute email. Non carica, finalizza, accoda o invia. Richiede il piano attivo e il batchId autorizzato.',inputSchema:objectSchema({batchId:uuidSchema},['batchId']),execute:input=>reportStatus(auth,input)},
+    COMMERCIAL_REPORT_ARTIFACT:{effect:'artifact',description:'Carica SOLO i PDF elencati nel manifest del lotto mensile già approvato e attivo dal titolare in Workspace. Non modifica dati aziendali e non consente destinatari liberi. Quando tutti i PDF sono verificati, accoda gli invii: ogni agente il proprio; responsabili solo la propria squadra; alle due caselle centrali tutti gli individuali e i consolidati PR/PH. Usare COMMERCIAL_REPORT_STATUS per le verifiche di stato; queued non significa sent. Senza delega attiva rifiuta ogni caricamento.',inputSchema:objectSchema({
       action:{type:'string',enum:['chunk','finalize','status']},batchId:uuidSchema,artifactKey:{type:'string',minLength:1,maxLength:100},
       part:{type:'integer',minimum:0,maximum:99},total:{type:'integer',minimum:1,maximum:100},base64:{type:'string',maxLength:40000},
       sha256:{type:'string',pattern:'^[a-f0-9]{64}$'},period:{type:'string',format:'date'},network:{type:'string',enum:['prof','ph']},source:{type:'string',enum:['fatture','ordiniph']},verified:{type:'boolean'},

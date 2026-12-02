@@ -4,7 +4,7 @@ import {triggerPrompt} from './commercial-service.js';
 
 test('persistent commercial prompt specifies valid PH/PR filters and product-scoped pagination',()=>{
  const prompt=triggerPrompt({id:'synthetic-batch',period:'2026-10-01',manifest:[{key:'agent:synthetic'}]});
- for(const text of ['orderModule=ph, customerGroup=all e status=all','orderModule=prof e customerGroup=regular','prima kind=products','kind=lines con productCode reale','paginando separatamente ogni prodotto','nextOffset=null','Manifest: [{"key":"agent:synthetic"}]'])assert.ok(prompt.includes(text),text);
+ for(const text of ['orderModule=ph, customerGroup=all e status=all','orderModule=prof e customerGroup=regular','prima kind=products','kind=lines con productCode reale','paginando separatamente ogni prodotto','lineRequests [{productCode,offset}]','registra il cursore per codice','nextOffset=null','Manifest: [{"key":"agent:synthetic"}]'])assert.ok(prompt.includes(text),text);
 });
 test('recovery is bounded, isolates dependencies, and never bypasses approvals or batch gates',()=>{
  const prompt=triggerPrompt({id:'synthetic-batch',period:'2026-10-01',manifest:[]});

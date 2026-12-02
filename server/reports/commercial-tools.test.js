@@ -42,3 +42,33 @@ test('configuration rejects non-admin requests and missing cron credentials befo
   await handleCommercialReports({method:'GET',headers:{authorization:'Bearer wrong'},query:{cron:'1'}},res,{admin:()=>{throw new Error('must not create DB client');}});
   assert.equal(res.statusCode,401);
 });
+test('batched product line cursors exactly reconstruct the legacy reads without changing scope',async()=>{
+  const counts=[54,1,0,4,0,60,8,2];
+  const rows=Object.fromEntries(counts.map((n,i)=>['P'+i,Array.from({length:n},(_,j)=>({key:i+':'+j}))]));
+  let active=0,peak=0;const calls=[];
+  const auth={profile:adminProfile,capabilities:{internal_data:true},scoped:{rpc:async(name,args)=>{
+    peak=Math.max(peak,++active);await Promise.resolve();active--;calls.push({name,args});
+    return {data:rows[args.p_product].slice(args.p_offset,args.p_offset+args.p_limit)};
+  }}};
+  const tool=commercialReportTools(auth).COMMERCIAL_REPORT_DATA;
+  const input={agentCode:'602.00013',from:'2026-11-01',to:'2026-11-30',kind:'lines'};
+  let lineRequests=Object.keys(rows).map(productCode=>({productCode,offset:0}));
+  const read=Object.fromEntries(Object.keys(rows).map(code=>[code,[]]));
+  for(let round=0;lineRequests.length;round++){
+    assert.ok(round<8);
+    const {linePages,source}=await tool.execute({...input,lineRequests});
+    assert.equal(source,'fatture');assert.equal(linePages.length,lineRequests.length);
+    assert.ok(linePages.reduce((n,p)=>n+p.rows.length,0)<=50);
+    for(const p of linePages)read[p.productCode].push(...p.rows);
+    lineRequests=linePages.filter(p=>p.nextOffset!==null).map(p=>({productCode:p.productCode,offset:p.nextOffset}));
+  }
+  assert.deepEqual(read,rows);assert.ok(peak<=3);
+  assert.ok(calls.every(({name,args})=>name==='crm_b2b_order_product_detail_lines'&&args.p_agent==='602.00013'&&args.p_category==='purchased'&&args.p_customer_group==='regular'));
+  calls.length=0;
+  await tool.execute({...input,agentCode:'602.00069',lineRequests:[{productCode:'P0',offset:1}]});
+  assert.equal(calls[0].args.p_order_module,'ph');assert.equal(calls[0].args.p_customer_group,'all');assert.equal(calls[0].args.p_category,'ordered');
+  await assert.rejects(()=>tool.execute({...input,productCode:'P0',lineRequests:[{productCode:'P1',offset:0}]}),/non si combina/);
+  await assert.rejects(()=>tool.execute({...input,kind:'products',lineRequests:[{productCode:'P1',offset:0}]}),/richiede kind=lines/);
+  await assert.rejects(()=>tool.execute({...input,lineRequests:[{productCode:'P0',offset:0},{productCode:'P0',offset:1}]}),/un solo cursore/);
+  assert.equal(calls.length,1);
+});

@@ -1,8 +1,8 @@
-import { timingSafeEqual } from 'node:crypto';
+import { timingSafeEqual, randomUUID } from 'node:crypto';
 import { Buffer } from 'node:buffer';
 import { authorizeAIRequest } from '../ai/access.js';
 import { createProgremesReadonlyAdmin } from '../progremes-readonly-auth.js';
-import {AGENTS,POLICY_HASH,must,requireThat,sealToken} from './commercial-policy.js';
+import {AGENTS,POLICY_HASH,AS_READY_POLICY_HASH,asReadyDeliveryEnabled,must,requireThat,sealToken} from './commercial-policy.js';
 import {reportSettings,reportPlan,reportArtifact,authorizeReportResend,workerReady,triggerMonthlyReports,loadReportRecipients} from './commercial-service.js';
 
 export async function handleCommercialReports(req,res,{authorize=authorizeAIRequest,admin=createProgremesReadonlyAdmin,workerCheck=workerReady}={}) {
@@ -40,8 +40,17 @@ export async function handleCommercialReports(req,res,{authorize=authorizeAIRequ
     requireThat((supplied.length>=20&&supplied.length<=4096)||old?.token_encrypted,'Autorizzazione agente ChatGPT mancante.');
     const key=globalThis.process.env.SUPABASE_SERVICE_ROLE_KEY;
     requireThat(key,'Cifratura del collegamento non disponibile.',503);
+    const mode=req.body.deliveryMode;
+    requireThat(mode===undefined||['full_batch','as_ready'].includes(mode),'Modalità di consegna non valida.');
+    let deliveryColumns={};
+    if(mode==='as_ready') {
+      requireThat(asReadyDeliveryEnabled(),'L’invio progressivo non è disponibile.',409);
+      requireThat(req.body.confirmAsReady===true&&req.body.asReadyPolicyHash===AS_READY_POLICY_HASH,
+        'Confermare esplicitamente l’invio progressivo dei soli lotti futuri.',409);
+      deliveryColumns=(old?.as_ready_revision&&old.as_ready_policy_hash===AS_READY_POLICY_HASH)?{}:{as_ready_revision:randomUUID(),as_ready_approved_at:new Date().toISOString(),as_ready_policy_hash:AS_READY_POLICY_HASH};
+    } else if(mode==='full_batch')deliveryColumns={as_ready_revision:null,as_ready_approved_at:null,as_ready_policy_hash:null};
     await loadReportRecipients(auth.admin);await workerCheck();
-    must(await auth.admin.from('commercial_report_settings').upsert({singleton:true,owner_id:auth.profile.id,enabled:true,policy_hash:POLICY_HASH,trigger_id:req.body.triggerId,token_encrypted:supplied?sealToken(supplied,key,auth.profile.id):old.token_encrypted,approved_at:new Date().toISOString()}));
-    return res.json({status:'enabled',agents:AGENTS.length,schedule:{day:old?.delivery_day??2,time:'10:00',timezone:'Europe/Rome',nextDay:old?.next_delivery_day??null,catchUp:true}});
+    must(await auth.admin.from('commercial_report_settings').upsert({singleton:true,owner_id:auth.profile.id,enabled:true,policy_hash:POLICY_HASH,trigger_id:req.body.triggerId,token_encrypted:supplied?sealToken(supplied,key,auth.profile.id):old.token_encrypted,approved_at:new Date().toISOString(),...deliveryColumns}));
+    return res.json({status:'enabled',deliveryMode:mode??(old?.as_ready_revision?'as_ready':'full_batch'),agents:AGENTS.length,schedule:{day:old?.delivery_day??2,time:'10:00',timezone:'Europe/Rome',nextDay:old?.next_delivery_day??null,catchUp:true}});
   }catch(error){return res.status(error.status||500).json({error:error.status?error.message:'Collegamento report non disponibile. Verificare configurazione e registro.'});}
 }

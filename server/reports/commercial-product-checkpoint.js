@@ -26,7 +26,7 @@ export function productWindows(period) {
   };
 }
 
-async function sourceRead(read, request, wait) {
+export async function commercialCheckpointRead(read, request, wait) {
   for (let retries = 0;; retries++) {
     try {
       return await read(request);
@@ -84,7 +84,7 @@ export async function commercialProductCheckpoint(auth, input, {
   if (offset === null) return { status: 'complete', stream: input.stream, nextOffset: null };
   requireThat(offset <= MAX_OFFSET, 'Troppe pagine: verifica necessaria.', 409);
   const window = windows[input.stream];
-  const response = await sourceRead(read, { kind: 'products', agentCode: agent.code, ...window, offset }, wait);
+  const response = await commercialCheckpointRead(read, { kind: 'products', agentCode: agent.code, ...window, offset }, wait);
   requireThat(response?.source === agent.source && response.agent?.code === agent.code &&
     response.from === window.from && response.to === window.to &&
     Array.isArray(response.rows) && response.rows.length <= PAGE_SIZE &&

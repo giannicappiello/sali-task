@@ -1,4 +1,5 @@
 import { commercialProductCheckpoint, commercialProductCheckpointsEnabled } from '../reports/commercial-product-checkpoint.js';
+import { commercialProfInvoiceCheckpoint, commercialProfInvoiceCheckpointsEnabled } from '../reports/commercial-prof-invoice-checkpoint.js';
 import { objectSchema,uuidSchema } from './schema.js';
 import { canReadModule } from '../ai/operational-read.js';
 import { AGENTS,must,requireThat } from '../reports/commercial-policy.js';
@@ -84,6 +85,27 @@ export function commercialReportTools(auth) {
       effect:'preview',
       description:'Acquisisce e salva esattamente la prossima pagina aggregata dei prodotti di un singolo report del lotto autorizzato, con dati CRM letti sotto i permessi correnti. Non genera PDF e non invia. Per riprendere dopo un esito incerto leggere prima COMMERCIAL_REPORT_PRODUCT_CHECKPOINT con action=progress.',
       inputSchema:objectSchema({...target,stream},['batchId','artifactKey','stream']),
+      execute:input=>run({...input,action:'advance'}),
+    };
+  }
+  if (commercialProfInvoiceCheckpointsEnabled()) {
+    const scope = {
+      batchId:uuidSchema,artifactKey:{type:'string',const:'group:prof'},
+      agentCode:{type:'string',enum:AGENTS.filter(a=>a.network==='prof').map(a=>a.code)},
+      stream:{type:'string',enum:['month','year_to_date','previous_year_to_date']},productCode:productCodeSchema,
+    };
+    const required = ['batchId','artifactKey','agentCode','stream','productCode'];
+    const run = input => commercialProfInvoiceCheckpoint(auth, input, {read:tools.COMMERCIAL_REPORT_DATA.execute});
+    tools.COMMERCIAL_REPORT_PROF_INVOICE_CHECKPOINT = {
+      effect:'read',
+      description:'Per il solo consolidato group:prof legge progresso o una pagina fattura gia salvata, verificandone perimetro e SHA-256. Nessuna lettura della fonte, scrittura o invio.',
+      inputSchema:objectSchema({...scope,action:{type:'string',enum:['progress','page']},offset:offsetSchema},[...required,'action']),
+      execute:run,
+    };
+    tools.COMMERCIAL_REPORT_PROF_INVOICE_ACQUIRE = {
+      effect:'preview',
+      description:'Salva fino a tre pagine ufficiali per un agente, un prodotto e un intervallo esatto del consolidato group:prof. Il prodotto deve essere gia attestato dagli aggregati dello stesso agente e intervallo. Il prossimo cursore deriva dal checkpoint; dopo esito incerto verifica progress. Non genera o invia PDF.',
+      inputSchema:objectSchema({...scope,maxPages:{type:'integer',minimum:1,maximum:3}},required),
       execute:input=>run({...input,action:'advance'}),
     };
   }

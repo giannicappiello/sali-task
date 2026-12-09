@@ -269,6 +269,7 @@ test(
             if (path.startsWith("/progressivi-articoli")) {
               assert.equal(warehouse, 5, "FIFO must explicitly read the OCM warehouse");
             }
+            if (path === "/lotti/51") return {...await mexal.getJson(path),caricato:"N",data_carico:""};
             return mexal.getJson(path);
           },
         }),
@@ -367,6 +368,8 @@ test(
       assert.equal(response.statusCode, 200, JSON.stringify(response.data));
       row = response.data.preparation;
       assert.equal(row.status, "verified");
+      assert.match(row.verification.allocations.find(a=>a.lotId===51).warnings[0],/data di carico assente/);
+      assert.equal(row.verification.allocations.find(a=>a.lotId===51).entryDate,"");
       assert.equal(
         (
           await sql.query(

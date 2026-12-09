@@ -237,12 +237,12 @@ export function allocateFifo(lines, lots, heldByOthers = [], today) {
     .filter(
       (l) =>
         l.quantity > 0 &&
-        /^\d{8}$/.test(l.entryDate) &&
-        l.entryDate <= today &&
+        ((/^\d{8}$/.test(l.entryDate) && l.entryDate <= today) ||
+          (l.allowUndated === true && !l.entryDate)) &&
         (!l.expiry || (/^\d{8}$/.test(l.expiry) && l.expiry >= today)),
     )
     .sort(
-      (a, b) => a.entryDate.localeCompare(b.entryDate) || a.lotId - b.lotId,
+      (a, b) => (a.entryDate || "99999999").localeCompare(b.entryDate || "99999999") || a.lotId - b.lotId,
     );
   for (const l of candidates) {
     const k = `${l.code}:${l.warehouse}:${l.lotId}`;
@@ -278,6 +278,7 @@ export function allocateFifo(lines, lots, heldByOthers = [], today) {
         quantity: take,
         capacity: lot.quantity,
         entryDate: lot.entryDate,
+        ...(lot.warnings?.length ? { warnings: lot.warnings } : {}),
       });
       available.set(key, available.get(key) - take);
       remaining -= take;

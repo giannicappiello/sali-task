@@ -42,6 +42,48 @@ test('FIFO exhausts the oldest lot then takes only the remaining quantity from t
     [{code:'IT0082',warehouse:5,lotId:10005,lotCode:'100701063',quantity:376,entryDate:'20260727'},
      {code:'IT0082',warehouse:5,lotId:9209,lotCode:'100701062',quantity:2,entryDate:'20260413'}],[],'20261031');
   assert.deepEqual(allocations.map(a=>[a.lotCode,a.quantity]),[['100701062',2],['100701063',22]]);
-  const contents=distributeLots({packages:[{id:'box1'},{id:'box2'}],scans:[{packageId:'box1',code:'IT0082',quantity:12},{packageId:'box2',code:'IT0082',quantity:12}]},allocations);
+  const contents=distributeLots({pallets:[{id:'pallet1'}],packages:[{id:'box1',palletId:'pallet1'},{id:'box2',palletId:'pallet1'}],scans:[{packageId:'box1',code:'IT0082',quantity:12},{packageId:'box2',code:'IT0082',quantity:12}]},allocations);
   assert.deepEqual(contents.map(c=>[c.packageId,c.lotCode,c.quantity]),[['box1','100701062',2],['box1','100701063',10],['box2','100701063',12]]);
+});
+
+const adjustmentLine = {code:'IT0064',warehouse:5,quantity:24,position:1,lotRequired:true};
+async function adjustmentInventory(metadata={}) {
+  return lotInventoryForWarehouses(()=>({async getJson(path){
+    if(path.startsWith('/progressivi-articoli')) return {
+      cod_articolo:[[1,'IT0064']],id_magazzino:[[1,5]],id_lotto:[[1,9962]],
+      qta_inventario:[],qta_carico:[],qta_scarico:[[1,-2089]],
+    };
+    assert.equal(path,'/lotti/9962');
+    return {id:9962,cod_articolo:'IT0064',cod_ute_lotto:'106400001',stato:'C',caricato:'N',data_carico:'',data_validita:'',...metadata};
+  }}),[adjustmentLine]);
+}
+
+test('positive adjustment stock without loading metadata permits verification with an explicit warning and real lot',async()=>{
+  const inventory=await adjustmentInventory();
+  const allocated=allocateFifo(inventory.lines,inventory.lots,[],'20261209');
+  assert.equal(allocated[0].lotId,9962);
+  assert.equal(allocated[0].quantity,24);
+  assert.equal(allocated[0].capacity,2089);
+  assert.equal(allocated[0].entryDate,''); // No invented loading date.
+  assert.match(allocated[0].warnings[0],/flag di carico.*data di carico assente/);
+  assert.equal(inventory.observations[0].loaded,'N');
+  assert.throws(()=>allocateFifo(inventory.lines,inventory.lots,[{code:'IT0064',warehouse:5,lotId:9962,quantity:2070}],'20261209'),/mancano 5/);
+});
+
+test('known dated lots precede undated lots and only the remaining quantity comes from the undated lot',async()=>{
+  const inventory=await adjustmentInventory();
+  const allocated=allocateFifo(inventory.lines,[...inventory.lots,{...inventory.lots[0],lotId:11000,lotCode:'DATED',quantity:10,entryDate:'20261101',allowUndated:false,warnings:[]}],[],'20261209');
+  assert.deepEqual(allocated.map(a=>[a.lotId,a.quantity]),[[11000,10],[9962,14]]);
+  assert.equal(allocated[0].warnings,undefined);
+  assert.ok(allocated[1].warnings.length);
+});
+
+test('missing loading metadata never overrides lot identity, blocked states, expiry or invalid/future dates',async()=>{
+  for(const metadata of [{stato:'B'},{stato:'A'},{stato:'S'},{data_validita:'20261208'},{data_validita:'invalid'},{data_carico:'invalid'},{data_carico:'20261210'}]){
+    const inventory=await adjustmentInventory(metadata);
+    assert.throws(()=>allocateFifo(inventory.lines,inventory.lots,[],'20261209'),/insufficienti/);
+  }
+  await assert.rejects(adjustmentInventory({cod_articolo:'IT9999'}),/Identità lotto/);
+  const inventory=await adjustmentInventory({caricato:'S'});
+  assert.match(allocateFifo(inventory.lines,inventory.lots,[],'20261209')[0].warnings[0],/data di carico assente/);
 });

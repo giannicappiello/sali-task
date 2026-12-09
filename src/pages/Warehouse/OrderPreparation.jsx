@@ -1038,6 +1038,7 @@ export default function OrderPreparation() {
               </p>
             ))}
 
+            {!!(row.verification?.allocations || source.fifoProposal || []).some(allocation=>allocation.warnings?.length) && <div className="op-notice" role="status"><strong>Segnalazioni lotti — puoi proseguire</strong><ul>{[...new Set((row.verification?.allocations || source.fifoProposal || []).flatMap(allocation=>allocation.warnings || []))].map(warning=><li key={warning}>{warning}</li>)}</ul><p>I lotti senza data vengono proposti dopo quelli con data valida. Nessun dato di carico viene modificato in Mexal.</p></div>}
             {editable && (
               <button
                 className="op-primary"

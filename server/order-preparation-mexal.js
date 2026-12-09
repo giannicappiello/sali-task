@@ -375,13 +375,20 @@ export async function lotInventory(client, lines) {
     );
 
     observations.push({...b,lotCode:text(m.cod_ute_lotto),entryDate:text(m.data_carico),expiry:text(m.data_validita),state:text(m.stato),loaded:text(m.caricato)});
-    if (m.stato !== "C" || m.caricato !== "S") continue;
+    // Missing loading metadata is advisory: adjustments can create real stock
+    // without setting caricato/data_carico. Never relax the lot's active state.
+    if (m.stato !== "C") continue;
+    const warnings = [];
+    if (m.caricato !== "S") warnings.push("flag di carico non confermato in Mexal");
+    if (!text(m.data_carico)) warnings.push("data di carico assente; ordine FIFO non determinabile");
 
     lots.push({
       ...b,
       lotCode: text(m.cod_ute_lotto),
       entryDate: text(m.data_carico),
       expiry: text(m.data_validita),
+      allowUndated: !text(m.data_carico),
+      ...(warnings.length ? { warnings: [`${b.code} · Lotto ${text(m.cod_ute_lotto) || b.lotId} · Magazzino ${b.warehouse}: ${warnings.join("; ")}. Giacenza presente: è possibile proseguire.`] } : {}),
     });
   }
 

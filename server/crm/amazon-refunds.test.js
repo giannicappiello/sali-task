@@ -213,3 +213,28 @@ test('physical-report 429 keeps the report pending for the shared retry handler'
  const db={from:()=>{throw Error('Rate limiting must not defer physical confirmation into emission');}};
  await assert.rejects(()=>synchronizeAmazonRefunds({db,connection:{id:'connection',amazon_refunds_from:'2026-10-22',amazon_refund_state:state},fetchPhysical:async()=>{throw Object.assign(Error('QuotaExceeded'),{code:'provider_429'});}}),error=>error.code==='provider_429');
 });
+
+test('physical returns request the full history and commit coverage only with the completed report',async()=>{
+ let state={active:true,phase:'physical',reportFrom:'2026-10-21T22:00:00.000Z',to:'2026-12-13T22:00:00.000Z',physicalWarning:'old cancellation',lastError:'old cancellation'};
+ const ranges=[],commits=[];
+ const db={from:()=>({update:row=>({eq:async()=>{state=row.amazon_refund_state;return {data:null};}})}),rpc:async(_name,args)=>{commits.push(args);assert.deepEqual(args.p_expected_state,state);state=args.p_next_state;return {data:null};}};
+ const run=fetchPhysical=>synchronizeAmazonRefunds({db,connection:{id:'connection',amazon_refunds_from:'2026-10-22',amazon_refund_state:state},fetchPhysical});
+ await run(async(_c,_s,range)=>{ranges.push(range);return {status:'IN_QUEUE',reportId:'full-history'};});
+ assert.equal(ranges[0].to,'2026-12-13T22:00:00.000Z');assert.equal(state.reportTo,ranges[0].to);assert.equal(state.physicalCoveredAt,undefined);assert.equal(commits.length,0);
+ await run(async(_c,_s,range)=>{assert.equal(range.reportId,'full-history');assert.equal(range.to,ranges[0].to);return {status:'DONE',rows:[{'order-id':order,sku:'IT0058 - FBA',quantity:'1','return-date':'2026-10-27T10:00:00Z','detailed-disposition':'SELLABLE',status:'Unit returned to inventory','license-plate-number':'LPN-1'}]};});
+ assert.equal(commits[0].p_kind,'physical');assert.equal(commits[0].p_rows.length,1);assert.equal(state.phase,'emit');assert.equal(state.physicalCoveredAt,ranges[0].to);assert.equal(state.physicalWarning,undefined);assert.equal(state.lastError,undefined);
+});
+
+test('cancelled physical reports retain prior coverage and a warning instead of assuming no returns',async()=>{
+ let saved;const state={active:true,phase:'physical',reportFrom:'2026-10-21T22:00:00.000Z',to:'2026-12-13T22:00:00.000Z',physicalCoveredAt:'2026-11-20T22:00:00.000Z'};
+ const db={from:()=>({update:row=>({eq:async()=>{saved=row.amazon_refund_state;return {data:null};}})}),rpc:()=>{throw Error('Cancelled report cannot commit coverage');}};
+ await synchronizeAmazonRefunds({db,connection:{id:'connection',amazon_refunds_from:'2026-10-22',amazon_refund_state:state},fetchPhysical:async()=>({status:'CANCELLED'})});
+ assert.equal(saved.physicalCoveredAt,state.physicalCoveredAt);assert.match(saved.physicalWarning,/CANCELLED/);assert.equal(saved.phase,'emit');
+});
+
+test('an in-flight legacy report keeps its original 30-day range before the full remaining history',async()=>{
+ let state={active:true,phase:'physical',reportFrom:'2026-10-21T22:00:00.000Z',to:'2026-12-13T22:00:00.000Z',reportId:'legacy'};const ranges=[];
+ const db={rpc:async(_name,args)=>{state=args.p_next_state;return {data:null};}};
+ for(let i=0;i<2;i++)await synchronizeAmazonRefunds({db,connection:{id:'connection',amazon_refunds_from:'2026-10-22',amazon_refund_state:state},fetchPhysical:async(_c,_s,range)=>{ranges.push(range);return {status:'DONE',rows:[]};}});
+ assert.equal(ranges[0].to,'2026-11-20T22:00:00.000Z');assert.equal(ranges[1].from,ranges[0].to);assert.equal(ranges[1].to,'2026-12-13T22:00:00.000Z');assert.equal(state.physicalCoveredAt,ranges[1].to);
+});

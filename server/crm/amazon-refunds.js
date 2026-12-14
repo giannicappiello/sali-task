@@ -215,18 +215,21 @@ export async function synchronizeAmazonRefunds({db,connection,secrets,clientForY
   if(Date.parse(state.reportFrom)>=Date.parse(state.to)){
    await save({...state,phase:'emit',after:null,physicalCoveredAt:state.to});return {hasMore:true,recordsRead:0};
   }
-  const end=new Date(Math.min(Date.parse(state.to),Date.parse(state.reportFrom)+30*86400000)).toISOString();
+  // FBA returns reports support the complete range. Splitting into 30-day
+  // windows can produce an automatically CANCELLED empty final report.
+  // Preserve the original range when polling a report created by older code.
+  const end=state.reportId?(state.reportTo || new Date(Math.min(Date.parse(state.to),Date.parse(state.reportFrom)+30*86400000)).toISOString()):state.to;
   let report;
   try{report=await fetchPhysical(connection,secrets,{from:state.reportFrom,to:end,reportId:state.reportId});}
   catch(error){if(error.code==='provider_429')throw error;return deferPhysical(error);}
   if(report.status==='DONE'){
-   const next={...state,reportFrom:end,reportId:null,requestedAt:null};
-   if(end===state.to){next.phase='emit';next.after=null;next.physicalCoveredAt=state.to;}
+   const next={...state,reportFrom:end,reportId:null,reportTo:null,requestedAt:null};
+   if(end===state.to){next.phase='emit';next.after=null;next.physicalCoveredAt=state.to;delete next.physicalWarning;delete next.lastError;}
    const rows=normalizePhysicalReturns(report.rows);await store('physical',rows,next);return {hasMore:true,recordsRead:rows.length};
   }
   if(!['IN_QUEUE','IN_PROGRESS'].includes(report.status))return deferPhysical('Report resi Amazon '+report.status+': vendibilità non aggiornata, usate solo le conferme già acquisite.');
   if(state.requestedAt && now.getTime()-Date.parse(state.requestedAt)>=600000)return deferPhysical('Report resi Amazon ancora in elaborazione: vendibilità da aggiornare alla prossima sincronizzazione.');
-  await save({...state,reportId:report.reportId,requestedAt:state.requestedAt || now.toISOString()});
+  await save({...state,reportId:report.reportId,reportTo:end,requestedAt:state.requestedAt || now.toISOString()});
   return {hasMore:true,recordsRead:0,retryAfterMs:30000};
  }
  assert(state.phase==='emit','Fase rimborsi Amazon non valida.');

@@ -231,9 +231,10 @@ export async function synchronizeCommerce(db, actorId, connection, mode, shipmen
       try{refunds=await refundSync({db,connection:fresh,secrets:await readSecrets(db,fresh.id),clientForYear:year=>buildMexalClient({year,warehouse:4})});}
       catch(error){
         const current=await readConnection(db,fresh.id),message=String(error.message).slice(0,500);
-        const saved=await db.from('crm_external_connections').update({amazon_refund_state:{...current.amazon_refund_state,active:false,lastError:message,retryAt:new Date(Date.now()+900000).toISOString()}}).eq('id',fresh.id);
+        const limited=error.code==='provider_429',retryAfterMs=limited?180000:900000;
+        const saved=await db.from('crm_external_connections').update({amazon_refund_state:{...current.amazon_refund_state,active:limited,rateLimited:limited,lastError:message,retryAt:new Date(Date.now()+retryAfterMs).toISOString()}}).eq('id',fresh.id);
         if(saved.error)throw saved.error;
-        refunds={hasMore:false,failed:1,warning:message};
+        refunds=limited?{hasMore:true,recordsRead:0,failed:0,warning:message,retryAfterMs}:{hasMore:false,failed:1,warning:message};
       }
       await finish(refunds.hasMore?'partial':'completed',{read:refunds.recordsRead || 0,updated:(refunds.emitted || 0)+(refunds.updated || 0),failed:refunds.failed || 0},{source:mode,resource:'amazon_refunds',hasMore:refunds.hasMore,refunds});
       return {...refunds,refunds,runId,status:refunds.hasMore?'partial':'completed',resource:'amazon_refunds',counts:fresh.import_state?.counts || {}};

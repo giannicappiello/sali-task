@@ -82,6 +82,9 @@ export function refundPlanFingerprint(payload){
 
 export function refundUpdatePayload(actual,payload){
  const update={...payload,numero:Number(actual.numero),serie:Number(actual.serie)};
+ const headers=new Map(actual.id_rif_testata || []),headerIds=[...new Set(headers.values())];
+ assert(headers.size>0 && headerIds.length===1 && Number.isSafeInteger(Number(headerIds[0])) && Number(headerIds[0])>0,'Riferimento testata COX reso non verificabile.');
+ update.id_rif_testata=payload.id_riga.map(([index])=>[index,headers.get(index) ?? headerIds[0]]);
  for(const key of ['sigla_ordine','serie_ordine','numero_ordine','sigla_doc_orig','serie_doc_orig','numero_doc_orig']){
   assert(Array.isArray(actual[key]),'Riferimenti originali COX non verificabili: '+key);update[key]=actual[key];
  }

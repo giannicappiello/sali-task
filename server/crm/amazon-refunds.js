@@ -12,6 +12,7 @@ const note=row=>String(scalar(row.nota) || '').trim();
 const stateSave=(db,id,state)=>checked(db.from('crm_external_connections').update({amazon_refund_state:state}).eq('id',id));
 const FINANCE_WINDOW_MS=86400000;
 const MIN_FINANCE_WINDOW_MS=60000;
+const FINANCE_REQUEST_INTERVAL_MS=2500;
 const financeWindow=state=>Math.max(MIN_FINANCE_WINDOW_MS,Math.min(FINANCE_WINDOW_MS,Number(state.financeWindowMs)||FINANCE_WINDOW_MS));
 
 async function findRefundDocument(mexal,refund,legacy=false){
@@ -140,9 +141,13 @@ export async function exportRefund({db,connection,refund,clientForYear,secrets,f
  }
 }
 
-export async function synchronizeAmazonRefunds({db,connection,secrets,clientForYear,now=new Date(),fetchFinance=financialTransactions,fetchPhysical=fbaReturnReport}){
+export async function synchronizeAmazonRefunds({db,connection,secrets,clientForYear,now=new Date(),fetchFinance=financialTransactions,fetchPhysical=fbaReturnReport,wait=ms=>new Promise(resolve=>setTimeout(resolve,ms))}){
  const from=italianRefundStart(connection.amazon_refunds_from),previous=structuredClone(connection.amazon_refund_state || {});
  if(previous.retryAt && Date.parse(previous.retryAt)>now.getTime()){
+  if(previous.rateLimited){
+   await stateSave(db,connection.id,{...previous,active:true});
+   return {hasMore:true,recordsRead:0,retryAfterMs:Date.parse(previous.retryAt)-now.getTime(),warning:previous.lastError,failed:0};
+  }
   await stateSave(db,connection.id,{...previous,active:false});
   return {hasMore:false,warning:previous.lastError,failed:1};
  }
@@ -166,6 +171,11 @@ export async function synchronizeAmazonRefunds({db,connection,secrets,clientForY
    return {hasMore:true,recordsRead:0};
   }
   let page;
+  // The commerce lease serializes requests for this connection. Pace both
+  // worker loops and separate HTTP calls without changing the saved cursor.
+  const delay=Date.parse(state.financeNextRequestAt || '')-now.getTime();
+  if(delay>FINANCE_REQUEST_INTERVAL_MS)return {hasMore:true,recordsRead:0,retryAfterMs:delay};
+  if(delay>0)await wait(delay);
   try{page=await fetchFinance(connection,secrets,{from:state.from,to:state.to,nextToken:state.token});}
   catch(error){
    if(error.message==='Risposta provider troppo grande.' && duration>MIN_FINANCE_WINDOW_MS){
@@ -180,8 +190,8 @@ export async function synchronizeAmazonRefunds({db,connection,secrets,clientForY
   }
   const markets=new Set(connection.marketplace_ids || []);
   const rows=page.transactions.filter(row=>!row.marketplaceId || !markets.size || markets.has(row.marketplaceId)).map(row=>normalizeRefundTransaction(row,connection.amazon_refunds_from)).filter(Boolean);
-  const next={...state,token:page.nextToken || null};
-  delete next.lastError;delete next.retryAt;
+  const next={...state,token:page.nextToken || null,financeNextRequestAt:new Date(now.getTime()+Math.max(0,delay || 0)+FINANCE_REQUEST_INTERVAL_MS).toISOString()};
+  delete next.lastError;delete next.retryAt;delete next.rateLimited;
   if(!page.nextToken){
    if(state.target && Date.parse(state.to)<Date.parse(state.target)){
     // Overlap the boundary by one second so exclusive API date filters cannot
@@ -208,7 +218,7 @@ export async function synchronizeAmazonRefunds({db,connection,secrets,clientForY
   const end=new Date(Math.min(Date.parse(state.to),Date.parse(state.reportFrom)+30*86400000)).toISOString();
   let report;
   try{report=await fetchPhysical(connection,secrets,{from:state.reportFrom,to:end,reportId:state.reportId});}
-  catch(error){return deferPhysical(error);}
+  catch(error){if(error.code==='provider_429')throw error;return deferPhysical(error);}
   if(report.status==='DONE'){
    const next={...state,reportFrom:end,reportId:null,requestedAt:null};
    if(end===state.to){next.phase='emit';next.after=null;next.physicalCoveredAt=state.to;}

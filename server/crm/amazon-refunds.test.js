@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {normalizeRefundTransaction,normalizePhysicalReturns,refundDispositions,italianRefundStart} from './amazon-refund-model.js';
-import {buildRefundCox,refundMarker,refundPlanFingerprint} from './amazon-refund-document.js';
+import {buildRefundCox,refundMarker,refundPlanFingerprint,refundUpdatePayload} from './amazon-refund-document.js';
 import {exportRefund,synchronizeAmazonRefunds} from './amazon-refunds.js';
 
 const order='405-5097949-2429931';
@@ -76,7 +76,7 @@ function fixture(){
   const prices=new Map(payload.prezzo),gross=payload.quantita.reduce((sum,[index,qty])=>sum+qty*prices.get(index),0),tax=Math.round(gross/1.22*0.22*100)/100;
   return {tot_imponibile:Math.round((gross-tax)*100)/100,tot_imposta:tax};
  };
- const makeDocument=payload=>({...structuredClone(payload),numero:900,serie:1,tot_documento:[[1,Math.round(payload.quantita.reduce((sum,[i,q])=>sum+q*new Map(payload.prezzo).get(i),0)*100)/100]],tot_iva:[[1,calculated(payload).tot_imposta]],sigla_ordine:[],serie_ordine:[],numero_ordine:[],sigla_doc_orig:[[1,'CO']],serie_doc_orig:[[1,1]],numero_doc_orig:[[1,900]]});
+ const makeDocument=payload=>({...structuredClone(payload),id_rif_testata:payload.id_riga.map(([index])=>[index,1]),numero:900,serie:1,tot_documento:[[1,Math.round(payload.quantita.reduce((sum,[i,q])=>sum+q*new Map(payload.prezzo).get(i),0)*100)/100]],tot_iva:[[1,calculated(payload).tot_imposta]],sigla_ordine:[],serie_ordine:[],numero_ordine:[],sigla_doc_orig:[[1,'CO']],serie_doc_orig:[[1,1]],numero_doc_orig:[[1,900]]});
  const mexal={async getJson(path){
   if(path.startsWith('/clienti/'))return customer;
   if(path.startsWith('/articoli/'))return articles.get(decodeURIComponent(path.split('/').at(-1)));
@@ -101,7 +101,7 @@ test('repeated sync never duplicates a refund; late sellable confirmation modifi
  const updated=await exportRefund(f.args);
  assert.equal(updated.updated,true);assert.equal(updated.reference.number,900);
  assert.equal(f.calls.filter(c=>c.method==='POST').length,1);assert.equal(f.calls.filter(c=>c.method==='PUT').length,1);
- assert.deepEqual(f.getDocument().codice_articolo,[[1,'IT0058']]);assert.deepEqual(f.getDocument().qta_lotto,[[1,-1]]);
+ assert.deepEqual(f.getDocument().codice_articolo,[[1,'IT0058']]);assert.deepEqual(f.getDocument().qta_lotto,[[1,-1]]);assert.deepEqual(f.calls.find(c=>c.method==='PUT').payload.id_rif_testata,[[1,1]]);
  assert.equal(f.getDocument().data_documento,'20261026');
 });
 
@@ -149,7 +149,8 @@ test('wide interrupted refund scans resume in daily windows without skipping bou
  const initial=structuredClone(state),ranges=[],commits=[];
  const db={from:()=>({update:row=>({eq:async()=>{state=row.amazon_refund_state;return {data:null};}})}),rpc:async(name,args)=>{assert.deepEqual(args.p_expected_state,state);commits.push(args);state=args.p_next_state;return {data:null};}};
  const connection=()=>({id:'connection',marketplace_ids:['APJ6JRA9NG5V4'],amazon_refunds_from:'2026-10-22',amazon_refund_state:state});
- const run=()=>synchronizeAmazonRefunds({db,connection:connection(),secrets:{},fetchFinance:async(_c,_s,range)=>{ranges.push(range);return {transactions:[],nextToken:null};}});
+ let clock=Date.parse('2026-11-10T10:00:00Z');
+ const run=()=>synchronizeAmazonRefunds({db,connection:connection(),now:new Date(clock+=3000),secrets:{},fetchFinance:async(_c,_s,range)=>{ranges.push(range);return {transactions:[],nextToken:null};}});
  await run();assert.equal(ranges.length,0);assert.equal(state.from,initial.from);assert.equal(state.target,initial.target);assert.equal(state.coveredAt,initial.coveredAt);
  for(let i=0;i<20 && state.phase==='finance';i++)await run();
  assert.equal(state.phase,'physical');assert.equal(state.coveredAt,initial.target);assert.equal(ranges[0].from,initial.from);assert.equal(ranges.at(-1).to,initial.target);
@@ -181,4 +182,34 @@ test('shipping promotion reversals offset refunded sales, while Amazon fees rema
  const refund=normalizeRefundTransaction(row,'2026-10-22');assert.equal(refund.parse_error,null);assert.equal(refund.gross,16.5);assert.equal(refund.net,13.52);assert.equal(refund.tax,2.98);
  const payload=buildRefundCox({...refund,event_id:refund.event_key},{customer,articles,mappings:[]});assert.deepEqual(payload.prezzo,[[1,16.5]]);assert.deepEqual(payload.quantita,[[1,-1]]);
  row.items[0].breakdowns=row.items[0].breakdowns.filter(b=>b.breakdownType!=='PromoRebates');assert.match(normalizeRefundTransaction(row,'2026-10-22').parse_error,/somma delle righe/);
+});
+
+test('COX updates preserve the actual header reference for every row and reject missing metadata',()=>{
+ const payload={id_riga:[[1,0],[2,0]]};
+ const actual={numero:3038,serie:1,id_rif_testata:[[1,7]],id_riga:[[1,11]],sigla_ordine:[],serie_ordine:[],numero_ordine:[],sigla_doc_orig:[],serie_doc_orig:[],numero_doc_orig:[]};
+ const update=refundUpdatePayload(actual,payload);assert.deepEqual(update.id_rif_testata,[[1,7],[2,7]]);assert.deepEqual(update.id_riga,[[1,11],[2,0]]);
+ assert.throws(()=>refundUpdatePayload({...actual,id_rif_testata:[]},payload),/testata/);
+ assert.throws(()=>refundUpdatePayload({...actual,id_rif_testata:[[1,0]]},payload),/testata/);
+});
+
+test('financial requests honor persisted pacing across HTTP calls and clear the expired rate limit only after a committed page',async()=>{
+ const now=new Date('2026-12-14T08:00:00Z'),state={phase:'finance',active:true,from:'2026-12-01T00:00:00Z',to:'2026-12-02T00:00:00Z',target:'2026-12-13T00:00:00Z',token:'page-2',retryAt:'2026-12-14T07:59:00Z',rateLimited:true,lastError:'429',financeNextRequestAt:'2026-12-14T08:00:01.500Z'};
+ const events=[],db={rpc:async(_name,args)=>{events.push({commit:args});return {data:null};}};
+ const connection={id:'connection',amazon_refunds_from:'2026-10-22',amazon_refund_state:state};
+ const result=await synchronizeAmazonRefunds({db,connection,now,wait:async ms=>events.push({wait:ms}),fetchFinance:async(_c,_s,args)=>{events.push({fetch:args});return {transactions:[],nextToken:'page-3'};}});
+ assert.equal(result.hasMore,true);assert.equal(events[0].wait,1500);assert.equal(events[1].fetch.nextToken,'page-2');
+ const next=events[2].commit.p_next_state;assert.equal(next.financeNextRequestAt,'2026-12-14T08:00:04.000Z');assert.equal(next.token,'page-3');assert.equal(next.retryAt,undefined);assert.equal(next.lastError,undefined);assert.equal(next.rateLimited,undefined);
+});
+
+test('an Amazon rate-limit pause stays resumable and never contacts the provider before retryAt',async()=>{
+ const state={active:true,phase:'finance',token:'same-page',rateLimited:true,retryAt:'2026-12-14T08:03:00Z',lastError:'429'};let saved;
+ const db={from:()=>({update:row=>({eq:async()=>{saved=row.amazon_refund_state;return {data:null};}})})};
+ const result=await synchronizeAmazonRefunds({db,connection:{id:'connection',amazon_refunds_from:'2026-10-22',amazon_refund_state:state},now:new Date('2026-12-14T08:00:00Z'),fetchFinance:()=>{throw Error('Provider must not be called');}});
+ assert.equal(result.hasMore,true);assert.equal(result.failed,0);assert.equal(result.retryAfterMs,180000);assert.equal(saved.active,true);assert.equal(saved.token,'same-page');
+});
+
+test('physical-report 429 keeps the report pending for the shared retry handler',async()=>{
+ const state={active:true,phase:'physical',reportFrom:'2026-11-01T00:00:00Z',to:'2026-12-01T00:00:00Z',reportId:'123'};
+ const db={from:()=>{throw Error('Rate limiting must not defer physical confirmation into emission');}};
+ await assert.rejects(()=>synchronizeAmazonRefunds({db,connection:{id:'connection',amazon_refunds_from:'2026-10-22',amazon_refund_state:state},fetchPhysical:async()=>{throw Object.assign(Error('QuotaExceeded'),{code:'provider_429'});}}),error=>error.code==='provider_429');
 });

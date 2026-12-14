@@ -31,3 +31,14 @@ test('refund provider failure retains its cursor without preventing the next ord
  const orders=await synchronizeCommerce(f.db,null,f.connection,'scheduled',false,f.deps);
  assert.equal(imported,true);assert.equal(attempts,1);assert.equal(orders.resource,'orders');
 });
+
+test('Amazon 429 is a queued pause for daily and manual sync, retaining the exact refund cursor',async()=>{
+ for(const mode of ['scheduled','manual']){
+ const f=setup();f.connection.amazon_cox_state={};f.connection.amazon_refund_state={active:true,phase:'finance',from:'2026-12-01T00:00:00Z',to:'2026-12-02T00:00:00Z',token:'page-3'};
+ f.deps.refundSync=async()=>{throw Object.assign(Error('QuotaExceeded'),{code:'provider_429'});};
+ const result=await synchronizeCommerce(f.db,null,f.connection,mode,false,f.deps);
+ assert.equal(result.hasMore,true);assert.equal(result.status,'partial');assert.equal(result.failed,0);assert.equal(result.retryAfterMs,180000);
+ assert.equal(f.connection.amazon_refund_state.active,true);assert.equal(f.connection.amazon_refund_state.rateLimited,true);assert.equal(f.connection.amazon_refund_state.token,'page-3');assert.equal(f.connection.amazon_refund_state.from,'2026-12-01T00:00:00Z');
+ assert.ok(Date.parse(f.connection.amazon_refund_state.retryAt)>Date.now());
+ }
+});

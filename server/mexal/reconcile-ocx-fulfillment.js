@@ -48,7 +48,7 @@ async function readOrder(client, ref) {
   return doc;
 }
 
-export async function collectOcxFulfillment({ clientForYear, document, customerCode }) {
+export async function collectOcxFulfillment({ clientForYear, document, customerCode, isAlreadyInvoicedOcm = async () => false, isMissing = () => false }) {
   assert(document.sigla === "OC" && [document.serie, document.numero, document.anno].every(positiveId) && text(customerCode), "Identità OCX incompleta.");
   const source = { series: Number(document.serie), number: Number(document.numero), year: Number(document.anno) };
   const client = clientForYear(source.year);
@@ -60,6 +60,7 @@ export async function collectOcxFulfillment({ clientForYear, document, customerC
   assert(Array.isArray(history) && history.length > 0, "Storico ordine Mexal non disponibile.");
   const documents = new Map();
   let sourceSeen = false;
+  const examined = new Set();
   for (const row of history) {
     if (text(row.sigla_documento) !== "OC") continue;
     const series = row.serie_documento;
@@ -75,8 +76,17 @@ export async function collectOcxFulfillment({ clientForYear, document, customerC
     assert(positiveId(year) && /^\d{4}$/.test(text(year)), "Anno ordine derivato non valido.");
     const ref = { series: Number(series), number: Number(number), year: Number(year) };
     const key = keyOf(ref);
-    if (documents.has(key)) continue;
-    const detail = await readOrder(clientForYear(ref.year), ref);
+    if (examined.has(key)) continue;
+    examined.add(key);
+    let detail;
+    try {
+      detail = await readOrder(clientForYear(ref.year), ref);
+    } catch (error) {
+      // The exact OCM is already represented by a same-order invoice.
+      // Keep that reference, never recreate the order or infer dispatch.
+      if (isMissing(error) && await isAlreadyInvoicedOcm(ref)) continue;
+      throw error;
+    }
     if (detail.cod_modulo !== "M") continue;
     assert(text(detail.cod_conto) === text(customerCode), "Cliente OCM derivato non corrispondente.");
     // The exact source-scoped native history provides the relationship; never match by item or date alone.

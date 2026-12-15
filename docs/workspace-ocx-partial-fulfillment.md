@@ -6,6 +6,8 @@
 - Se il residuo è vuoto, l'OCX non è leggibile, il legame non è attestato o lo snapshot è incoerente, conserva la copia precedente e registra l'errore del documento. Questa modifica riguarda l'evasione parziale, non stabilisce automaticamente chiusura, annullamento, consegna o fatturazione.
 - Nessuna emissione o modifica su Mexal. Ordini PH e Private restano fuori dal nuovo percorso.
 
+Se l’OCM non è più leggibile e lo stesso riferimento è già registrato sullo stesso ordine e collegato documentalmente a una FT dello stesso cliente, conservare il collegamento storico e non ricrearlo. Il test di regressione copre la forma documentale con dati sintetici e non sostituisce la lettura del servizio nativo.
+
 ## Collaudo e rilascio
 1. Collaudare su un caso reale autorizzato in sola lettura: riferimento OCX ancora aperto, quantità che rimane e riferimento del nuovo OCM. Verificare che `get_storico_ordine` esponga il nuovo OC nel perimetro del documento sorgente. In assenza di attestazione il codice non deve dedurre il collegamento.
 2. In ambiente isolato applicare **solo** `20261215140000_workspace_ocx_partial_fulfillment.sql` e verificare i permessi RPC; coordinare migrazione e codice di emissione, che deve continuare a usare la chiave base vuota. Non applicare in blocco altre migrazioni pendenti.

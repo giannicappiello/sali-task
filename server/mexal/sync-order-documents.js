@@ -37,6 +37,24 @@ export function isOrderFullyMissingFromMexal(documents = []) {
   );
 }
 
+async function hasExactInvoiceForOcm(supabase, orderId, customerCode, ref) {
+  const { data: child, error: childError } = await supabase.from("ordini_documenti_mexal")
+    .select("id").eq("ordine_id", orderId).eq("tipo_documento", "OCM").eq("modulo", "ORDINIPR")
+    .eq("sigla", "OC").eq("serie", ref.series).eq("numero", String(ref.number)).eq("anno", ref.year).maybeSingle();
+  if (childError) throw childError;
+  if (!child) return false;
+  const { data: links, error: linkError } = await supabase.from("workspace_order_invoice_associations")
+    .select("fattura_id").eq("ordine_id", orderId).eq("source", "document").eq("sigla_ordine", "OC")
+    .eq("serie_ordine", ref.series).eq("numero_ordine", String(ref.number)).eq("anno_ordine", ref.year);
+  if (linkError) throw linkError;
+  const ids = [...new Set((links || []).map(({ fattura_id }) => fattura_id).filter(Boolean))];
+  if (!ids.length) return false;
+  const { data: valid, error: invoiceError } = await supabase.from("mexal_fatture_vendita")
+    .select("id").in("id", ids).eq("codice_cliente", customerCode).eq("sigla", "FT").limit(1);
+  if (invoiceError) throw invoiceError;
+  return Boolean(valid?.length);
+}
+
 async function runStatus(supabase, runId) {
   const { data, error } = await supabase.from("mexal_sync_runs").select("status").eq("id", runId).maybeSingle();
   if (error) throw error;
@@ -91,7 +109,12 @@ export async function syncOrderDocuments({ supabase, mexal, clientForYear = () =
         const { data: parent, error: parentError } = await supabase.from("ordini_testate")
           .select("codice_cliente").eq("id", document.ordine_id).single();
         if (parentError) throw parentError;
-        const evidence = await collectOcxFulfillment({ document, customerCode: parent?.codice_cliente, clientForYear });
+        const evidence = await collectOcxFulfillment({
+          document, customerCode: parent?.codice_cliente, clientForYear,
+          isMissing: (error) => [404, 410].includes(Number(error?.status || error?.mexalResponse?.status)) ||
+            /Documento.+non trovato/i.test(error?.message || ""),
+          isAlreadyInvoicedOcm: (ref) => hasExactInvoiceForOcm(supabase, document.ordine_id, parent.codice_cliente, ref),
+        });
         if (await runStatus(supabase, run.id) !== "running") { cancelled = true; break; }
         const reason = warehouseReason(evidence.payload);
         const { data: imported, error: applyError } = await supabase.rpc("workspace_apply_ocx_fulfillment", {

@@ -64,3 +64,26 @@ test("does not produce a write payload for incomplete history or a changed sourc
   await assert.rejects(fixture({docs:{[reference(91)]:native(91,"M",[[1,"IT0035",6]])}}).run(),/non corrisponde/);
   await assert.rejects(fixture({docs:{[reference(91)]:native(91,"X",[])}}).run(),/senza residuo/);
 });
+
+test("known invoiced OCM is not recreated when its order no longer opens", async () => {
+  const x = native(17810, "X",[[1,"IT0539",3],[2,"IT0039",6],[3,"IT0078",6],[4,"IT0448",6],[5,"IT0492",24],[6,"IT0490",12],[7,"IT0105",6],[8,"IT0058",18]]);
+  const archived = { series:1, number:17809, year:2026 };
+  const clientForYear = () => ({
+    getJson: async path => {
+      if (path === reference(17810)) return x;
+      throw Object.assign(new Error("Documento non trovato"), { status: 404 });
+    },
+    orderHistory: async () => ({storia_ordine:history(17810,17809)}),
+  });
+  const params = {
+    clientForYear, document:{...source, numero:"17810"}, customerCode:"501.00001",
+    isMissing:error=>error.status===404,
+    isAlreadyInvoicedOcm:async ref=>{assert.deepEqual(ref,archived);return true;},
+  };
+  const result = await collectOcxFulfillment(params);
+  assert.equal(result.lines.length,8);
+  assert.equal(result.lines.some(row=>row.codice_articolo==="IT0190"),false);
+  assert.equal(result.documents.length,0);
+  await assert.rejects(collectOcxFulfillment({...params,isAlreadyInvoicedOcm:async()=>false}), /non trovato/);
+  await assert.rejects(collectOcxFulfillment({...params,isMissing:()=>false}), /non trovato/);
+});

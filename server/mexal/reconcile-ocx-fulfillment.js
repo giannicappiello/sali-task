@@ -52,12 +52,25 @@ export async function collectOcxFulfillment({ clientForYear, document, customerC
   assert(document.sigla === "OC" && [document.serie, document.numero, document.anno].every(positiveId) && text(customerCode), "Identità OCX incompleta.");
   const source = { series: Number(document.serie), number: Number(document.numero), year: Number(document.anno) };
   const client = clientForYear(source.year);
-  const initial = await readOrder(client, source);
-  assert(initial.cod_modulo === "X" && text(initial.cod_conto) === text(customerCode), "L'OCX Mexal non corrisponde all'ordine Workspace.");
-  const lines = detailRows(initial);
-  assert(lines.length > 0, "OCX senza residuo positivo: verificare la chiusura prima di modificare lo storico.");
-  const history = (await client.orderHistory(source))?.storia_ordine;
-  assert(Array.isArray(history) && history.length > 0, "Storico ordine Mexal non disponibile.");
+  let initial;
+  let missing = false;
+  try {
+    initial = await readOrder(client, source);
+  } catch (error) {
+    if (!isMissing(error)) throw error;
+    missing = true;
+  }
+  if (!missing) assert(initial.cod_modulo === "X" && text(initial.cod_conto) === text(customerCode), "L'OCX Mexal non corrisponde all'ordine Workspace.");
+  const lines = missing ? [] : detailRows(initial);
+  assert(missing || lines.length > 0, "OCX senza residuo positivo: verificare la chiusura prima di modificare lo storico.");
+  let history;
+  try {
+    history = (await client.orderHistory(source))?.storia_ordine;
+  } catch (error) {
+    if (!missing || !isMissing(error)) throw error;
+    history = [];
+  }
+  assert(Array.isArray(history) && (missing || history.length > 0), "Storico ordine Mexal non disponibile.");
   const documents = new Map();
   let sourceSeen = false;
   const examined = new Set();
@@ -94,9 +107,18 @@ export async function collectOcxFulfillment({ clientForYear, document, customerC
     assert(childLines.length > 0, "OCM derivato senza righe verificabili.");
     documents.set(key, { ...ref, payload: detail, lines: childLines });
   }
-  assert(sourceSeen, "Lo storico Mexal non attesta l'OCX di origine.");
+  assert(sourceSeen || (missing && history.length === 0), "Lo storico Mexal non attesta l'OCX di origine.");
+  if (missing) {
+    try {
+      await readOrder(client, source);
+    } catch (error) {
+      if (isMissing(error)) return { payload: null, lines: [], missing: true, documents: [...documents.values()] };
+      throw error;
+    }
+    throw new Error("L'OCX è ricomparso durante la verifica: nessuna eliminazione.");
+  }
   const confirmed = await readOrder(client, source);
   assert(confirmed.cod_modulo === "X" && text(confirmed.cod_conto) === text(customerCode) &&
     JSON.stringify(detailRows(confirmed)) === JSON.stringify(lines), "OCX cambiato durante la lettura; riprovare al prossimo ciclo.");
-  return { payload: confirmed, lines, documents: [...documents.values()] };
+  return { payload: confirmed, lines, missing: false, documents: [...documents.values()] };
 }

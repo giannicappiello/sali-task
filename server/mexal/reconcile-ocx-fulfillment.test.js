@@ -87,3 +87,36 @@ test("known invoiced OCM is not recreated when its order no longer opens", async
   await assert.rejects(collectOcxFulfillment({...params,isAlreadyInvoicedOcm:async()=>false}), /non trovato/);
   await assert.rejects(collectOcxFulfillment({...params,isMissing:()=>false}), /non trovato/);
 });
+
+test("hard removal plan needs two exact absences and preserves genuinely new OCMs", async () => {
+  let misses=0;
+  const clientForYear=()=>({
+    async getJson(path) {
+      if (path === reference(91)) { misses++; throw Object.assign(new Error("not found"),{status:404}); }
+      return native(92,"M",[[1,"IT0035",10]]);
+    },
+    async orderHistory() { return {storia_ordine:history(91,92)}; },
+  });
+  const result=await collectOcxFulfillment({clientForYear,document:source,customerCode:"501.00001",isMissing:error=>error.status===404});
+  assert.equal(misses,2);
+  assert.equal(result.missing,true);
+  assert.equal(result.payload,null);
+  assert.equal(result.lines.length,0);
+  assert.equal(result.documents[0].number,92);
+});
+
+test("timeout or an OCX that reappears between reads never permits removal", async () => {
+  for (const second of ["timeout","reappears"]) {
+    let calls=0;
+    const clientForYear=()=>({
+      async getJson() {
+        calls++;
+        if (calls===1) throw Object.assign(new Error("not found"),{status:404});
+        if (second==="timeout") throw Object.assign(new Error("timeout"),{status:504});
+        return native(91,"X",[[1,"IT0035",4]]);
+      },
+      async orderHistory(){return {storia_ordine:[]};},
+    });
+    await assert.rejects(collectOcxFulfillment({clientForYear,document:source,customerCode:"501.00001",isMissing:error=>error.status===404}),/timeout|ricomparso/);
+  }
+});

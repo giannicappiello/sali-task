@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { isMissingMexalDocument, isOrderFullyMissingFromMexal, purgeEvictedOrderDocuments } from "./sync-order-documents.js";
+import { isConfirmedMexalAbsence, isMissingMexalDocument, isOrderFullyMissingFromMexal, purgeEvictedOrderDocuments } from "./sync-order-documents.js";
 
 test("riconosce come assente un documento eliminato da Mexal", () => {
   assert.equal(isMissingMexalDocument({ status: 404, message: "Not found" }), true);
@@ -21,4 +21,12 @@ test("lo storico non viene cancellato neppure dai vecchi comandi di pulizia", as
  const result=await purgeEvictedOrderDocuments({supabase,days:60});
  assert.equal(result.eliminati,0);
  assert.equal(result.conservazione_permanente,true);
+});
+
+test("rimozione OCX rifiuta timeouts, permessi e assenza ambigua", () => {
+ assert.equal(isConfirmedMexalAbsence({status:404,message:"Not found"}),true);
+ assert.equal(isConfirmedMexalAbsence({status:422,message:'Documento "OC1/91" non trovato]'}),true);
+ assert.equal(isConfirmedMexalAbsence({status:404,message:"Documento non trovato o con intestatario diverso"}),false);
+ assert.equal(isConfirmedMexalAbsence({status:403,message:"Documento non trovato"}),false);
+ assert.equal(isConfirmedMexalAbsence({status:504,message:"Timeout"}),false);
 });

@@ -30,6 +30,12 @@ export function isMissingMexalDocument(error) {
   const details = `${String(error?.message || "")} ${errorResponseText(error)}`;
   return status === 404 || status === 410 || /\b(404|410|1004)\b|non trovat[oa]|not found|risorsa specificata non.*trovat/i.test(details);
 }
+export function isConfirmedMexalAbsence(error) {
+  const status = Number(error?.status || error?.mexalResponse?.status);
+  const message = String(error?.message || "");
+  if ([401,403,429].includes(status) || /intestatario diverso|autorizz|permission|forbidden|timeout|ambig|terminale/i.test(message)) return false;
+  return status === 404 || status === 410 || /Documento.+non trovato\s*\]?\s*$/i.test(message);
+}
 export function isOrderFullyMissingFromMexal(documents = []) {
   const persisted = documents.filter((document) => String(document?.numero || "").trim());
   return persisted.length > 0 && persisted.every((document) =>
@@ -96,7 +102,7 @@ export async function syncOrderDocuments({ supabase, mexal, clientForYear = () =
   if (error) throw error;
   const { data: run, error: runError } = await supabase.from("mexal_sync_runs").insert({ sync_type: "orders", status: "running", metadata: { source: origin, document_count: documents?.length || 0 } }).select("id").single();
   if (runError) throw runError;
-  let open = 0; let derivedOcms = 0; let superseded = 0; let missingFromMexal = 0; let failed = 0; let cancelled = false; const errors = [];
+  let open = 0; let derivedOcms = 0; let superseded = 0; let missingFromMexal = 0; let removedOcx = 0; let failed = 0; let cancelled = false; const errors = [];
   for (const document of documents || []) {
     if (await runStatus(supabase, run.id) !== "running") {
       cancelled = true;
@@ -111,8 +117,7 @@ export async function syncOrderDocuments({ supabase, mexal, clientForYear = () =
         if (parentError) throw parentError;
         const evidence = await collectOcxFulfillment({
           document, customerCode: parent?.codice_cliente, clientForYear,
-          isMissing: (error) => [404, 410].includes(Number(error?.status || error?.mexalResponse?.status)) ||
-            /Documento.+non trovato/i.test(error?.message || ""),
+          isMissing: isConfirmedMexalAbsence,
           isAlreadyInvoicedOcm: (ref) => hasExactInvoiceForOcm(supabase, document.ordine_id, parent.codice_cliente, ref),
         });
         if (await runStatus(supabase, run.id) !== "running") { cancelled = true; break; }
@@ -120,11 +125,11 @@ export async function syncOrderDocuments({ supabase, mexal, clientForYear = () =
         const { data: imported, error: applyError } = await supabase.rpc("workspace_apply_ocx_fulfillment", {
           p_source: document.id, p_observed_at: now, p_payload: evidence.payload,
           p_lines: evidence.lines, p_documents: evidence.documents,
-          p_reason_code: reason.causale_magazzino_codice, p_reason_description: reason.causale_magazzino_descrizione,
+          p_reason_code: reason.causale_magazzino_codice, p_reason_description: reason.causale_magazzino_descrizione, p_missing: evidence.missing,
         });
         if (applyError) throw applyError;
         if (imported === -1) superseded += 1;
-        else { open += 1; derivedOcms += imported; }
+        else { if (evidence.missing) removedOcx += 1; else open += 1; derivedOcms += imported; }
         continue;
       }
       const detail = await mexal.getJson(referencePath(document));
@@ -135,7 +140,7 @@ export async function syncOrderDocuments({ supabase, mexal, clientForYear = () =
       if (updateError) throw updateError; open += 1;
     } catch (syncError) {
       if (reconcileOcx) {
-        // A 404 can follow a transformation. No cancellation, stale-line deletion or duplicate insert on uncertain evidence.
+        // Preserve the current snapshot when either the exact source or its history cannot be verified.
         failed += 1; errors.push({ id: document.id, message: syncError.message });
         continue;
       }
@@ -151,12 +156,12 @@ export async function syncOrderDocuments({ supabase, mexal, clientForYear = () =
   const parentOrdersMissingFromMexal = await updateMissingParentOrders(supabase, (documents || []).map((document) => document.ordine_id));
   cancelled = cancelled || await runStatus(supabase, run.id) !== "running";
   const cleanup = { eliminati: 0, conservazione_permanente: true };
-  const processed = open + missingFromMexal + failed + superseded;
+  const processed = open + missingFromMexal + removedOcx + failed + superseded;
   if (!cancelled) {
     const status = failed ? "completed_with_errors" : "completed";
-    await supabase.from("mexal_sync_runs").update({ status, completed_at: new Date().toISOString(), processed, updated: open + missingFromMexal, failed, error_message: errors[0]?.message || null, metadata: { source: origin, aperti: open, assenti_mexal: missingFromMexal, ordini_assenti_mexal: parentOrdersMissingFromMexal, ocm_riconciliati: derivedOcms, superati: superseded, cleanup, errors } }).eq("id", run.id).eq("status", "running");
+    await supabase.from("mexal_sync_runs").update({ status, completed_at: new Date().toISOString(), processed, updated: open + missingFromMexal + removedOcx, failed, error_message: errors[0]?.message || null, metadata: { source: origin, aperti: open, assenti_mexal: missingFromMexal, ordini_assenti_mexal: parentOrdersMissingFromMexal, ocm_riconciliati: derivedOcms, ocx_eliminati: removedOcx, superati: superseded, cleanup, errors } }).eq("id", run.id).eq("status", "running");
   }
-  return { sync_run_id: run.id, processed, aperti: open, assenti_mexal: missingFromMexal, ordini_assenti_mexal: parentOrdersMissingFromMexal, ocm_riconciliati: derivedOcms, superati: superseded, failed, cleanup, cancelled };
+  return { sync_run_id: run.id, processed, aperti: open, assenti_mexal: missingFromMexal, ordini_assenti_mexal: parentOrdersMissingFromMexal, ocm_riconciliati: derivedOcms, ocx_eliminati: removedOcx, superati: superseded, failed, cleanup, cancelled };
 }
 
 export default async function handler(req, res) {

@@ -1,7 +1,31 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import {privateProductionRecord as project,privateProductionSummary,privateComparisons,matchesPrivateDates} from '../src/features/production-costs/private-report.js';
+import {privateProductionRecord as project,privateProductionSummary,privateComparisons,matchesPrivateDates,hasNegativePrivateBalance} from '../src/features/production-costs/private-report.js';
 import {displayRecord} from '../src/features/production-costs/cost-display.js';
 const base={id:1,closed:true,plannedObjective:25,quantity:100,goodQuantity:50,commercial:{octRevenue:100,invoiceRevenue:110},actualTotal:120,plannedTotal:999,baseline:{secret:true},phases:[{id:1,personnel:[{name:'hidden'}],actualHours:2,plannedHours:88}]};
+test('private loss list includes either negative actual comparison and excludes missing or non-negative balances',()=>{
+ const cases=[
+  [90,110,100,true], // Invoice loss only.
+  [110,90,100,true], // OC loss only.
+  [90,80,100,true],
+  [110,120,100,false],
+  [100,100,100,false],
+  [90,100,80,false], // Invoice below OC alone is not a loss on actual costs.
+  [null,90,100,true],
+  [90,null,100,true],
+  [null,110,100,false],
+  [110,null,100,false],
+  [null,null,100,false],
+  [90,80,null,false],
+  [undefined,undefined,undefined,false],
+  [0,0,0,false],
+  [0,null,100,true],
+  [100,100,100.001,false], // Match balances displayed at cent precision.
+ ];
+ for(const [invoiceValue,workedOct,comparisonTotal,expected] of cases){
+  const row={invoiceValue,workedOct,comparisonTotal};
+  assert.equal(hasNegativePrivateBalance(row),expected,JSON.stringify(row));
+ }
+});
 test('private OC actual and invoice values exactly match standard including partial OC',()=>{
  for(const patch of [{},{goodQuantity:0},{goodQuantity:null},{goodQuantity:150},{commercial:{octRevenue:100,octPartial:true,invoiceRevenue:110}}]){const r={...base,...patch},p=project(r),s=displayRecord(r);assert.equal(p.workedOct,s.octRevenue);assert.equal(p.comparisonTotal,s.actualWithObjective);assert.equal(p.invoiceValue,r.commercial.invoiceRevenue);}
 });

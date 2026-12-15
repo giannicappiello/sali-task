@@ -27,6 +27,9 @@ export function privateProductionSummary(rows) {
 }
 
 export const privateDifference=(left,right)=>left!=null&&right!=null?Math.round((left-right)*100)/100:null;
+export function hasNegativePrivateBalance(row){
+ return privateDifference(row.invoiceValue,row.comparisonTotal)<0||privateDifference(row.workedOct,row.comparisonTotal)<0;
+}
 export function privateComparisons(rows){
  return [{key:'invoiceOc',label:'Fatturato su OC',left:'invoiceValue',right:'workedOct'},
  {key:'invoiceActual',label:'Fatturato su Consuntivo',left:'invoiceValue',right:'comparisonTotal'},

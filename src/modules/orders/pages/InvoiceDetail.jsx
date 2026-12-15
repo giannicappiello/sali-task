@@ -5,6 +5,7 @@ import { useParams } from "react-router-dom";
 import { supabase } from "../../../lib/supabaseClient";
 import useBackNavigation from "../../../hooks/useBackNavigation";
 import { useOrdersModule } from "../ordersModuleContext";
+import { invoiceProductCategory, loadInvoiceProductCategories } from "../services/invoiceProductCategories";
 import InfoTooltip from "../../../components/InfoTooltip";
 
 function money(value) {
@@ -18,17 +19,41 @@ export default function InvoiceDetail() {
   const goBack = useBackNavigation(`${basePath}/fatture`);
   const [invoice, setInvoice] = useState(null);
   const [lines, setLines] = useState([]);
+  const [categories, setCategories] = useState(new Map());
+  const [categoryError, setCategoryError] = useState(false);
   const [error, setError] = useState("");
 
   useEffect(() => {
+    let active = true;
+    setError("");
+    setCategoryError(false);
+    setCategories(new Map());
+    setInvoice(null);
+    setLines([]);
+
     Promise.all([
       supabase.from("mexal_fatture_vendita").select("*").eq("id", invoiceId).single(),
       supabase.from("mexal_fatture_vendita_righe").select("*").eq("fattura_id", invoiceId).order("posizione"),
-    ]).then(([header, detail]) => {
-      if (header.error || detail.error) setError((header.error || detail.error).message);
+    ]).then(async ([header, detail]) => {
+      if (!active) return;
+      if (header.error || detail.error) {
+        setError((header.error || detail.error).message);
+        return;
+      }
+      const invoiceLines = detail.data || [];
       setInvoice(header.data || null);
-      setLines(detail.data || []);
+      setLines(invoiceLines);
+      try {
+        const productCategories = await loadInvoiceProductCategories(supabase, invoiceLines);
+        if (active) setCategories(productCategories);
+      } catch {
+        if (active) setCategoryError(true);
+      }
+    }).catch((failure) => {
+      if (active) setError(failure.message || "Caricamento fattura non riuscito.");
     });
+
+    return () => { active = false; };
   }, [invoiceId]);
 
   if (error) return <div className="orders-panel"><p className="orders-alert orders-alert-error">{error}</p></div>;
@@ -49,11 +74,13 @@ export default function InvoiceDetail() {
         <div><span>Causale magazzino</span><strong>{invoice.causale_magazzino_descrizione || invoice.causale_magazzino_codice || "-"}</strong><small>{invoice.causale_magazzino_descrizione && invoice.causale_magazzino_codice ? invoice.causale_magazzino_codice : ""}</small></div>
       </div>
       {invoice.nota && <div className="orders-alert"><strong>Nota:</strong> {invoice.nota}</div>}
+      {categoryError && <p className="orders-alert">Categorie prodotto non caricate. Ricarica la pagina per riprovare.</p>}
       <div className="orders-table-wrap">
         <table className="orders-table">
-          <thead><tr><th>Riga</th><th>Codice</th><th>Prodotto</th><th>Quantità</th><th>Prezzo</th><th>Sconto</th><th>Netto unitario</th><th>Valore netto</th><th>IVA</th></tr></thead>
+          <thead><tr><th>Riga</th><th>Codice</th><th>Prodotto</th><th>Categoria</th><th>Quantità</th><th>Prezzo</th><th>Sconto</th><th>Netto unitario</th><th>Valore netto</th><th>IVA</th></tr></thead>
           <tbody>{lines.map((line) => <tr key={line.id}>
             <td>{line.posizione}</td><td>{line.codice_articolo || "-"}</td><td>{line.descrizione || "-"}</td>
+            <td>{invoiceProductCategory(categories, line.codice_articolo) || "–"}</td>
             <td>{Number(line.quantita || 0).toLocaleString("it-IT")}</td><td>{money(line.prezzo_unitario)}</td>
             <td>{line.sconto || "-"}</td>
             <td>{line.prezzo_netto_unitario == null ? "-" : money(line.prezzo_netto_unitario)}</td>

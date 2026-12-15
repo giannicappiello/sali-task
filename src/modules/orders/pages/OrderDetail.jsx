@@ -266,9 +266,10 @@ export default function OrderDetail() {
         <div><span>Stato</span><OrderStatus order={order} basePath={basePath} /></div>
         {moduleCode !== "ph" && <div><span>Ultimo tentativo</span><strong>{order.ultimo_tentativo_sync ? displayDate(order.ultimo_tentativo_sync, true) : "-"}</strong></div>}
         {moduleCode !== "ph" && (privateOrder ? ["OCT"] : ["OCM", "OCX", "OCI"]).map((kind) => {
-          const document = order.mexal_documents?.find((item) => item.tipo_documento === kind);
-          const value = document?.numero || order[`numero_${kind.toLowerCase()}`];
-          return <div key={kind}><span>{kind}</span><strong>{value ? `${document?.serie || "-"}/${value}` : "-"}</strong></div>;
+          const documents = (order.mexal_documents || []).filter((item) => item.tipo_documento === kind && item.numero);
+          const references = documents.map((document) => `${document.serie || "-"}/${document.numero}`);
+          const legacy = order[`numero_${kind.toLowerCase()}`];
+          return <div key={kind}><span>{kind}</span><strong>{references.join(", ") || (legacy ? `-/${legacy}` : "-")}</strong></div>;
         })}
         <div><span>Totale imponibile</span><strong>{money(order.totale_imponibile ?? order.totale)}</strong></div>
         <div><span>Totale IVA</span><strong>{lines.some((line) => line.iva_non_applicata) ? null : money(order.totale_iva)}</strong></div>
@@ -277,7 +278,7 @@ export default function OrderDetail() {
 
       {moduleCode !== "ph" && order.mexal_documents?.length > 0 && <section className="orders-panel">
         <h3>Documenti ordine Mexal</h3>
-        <p>{privateOrder ? "Il documento OCT contiene tutte le righe confermate nell’ordine Private." : "Ogni documento figlio contiene esclusivamente i prodotti assegnati al proprio tipo OCM, OCX o OCI."}</p>
+        <p>{privateOrder ? "Il documento OCT contiene tutte le righe confermate nell’ordine Private." : "OCM, OCX e OCI sono mostrati separatamente quando risultano sincronizzati."}</p>
         <div className="orders-child-documents">
           {order.mexal_documents.map((document) => <article className="orders-child-document" key={document.id || document.tipo_documento}>
             <div className="orders-child-document-header">

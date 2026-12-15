@@ -26,9 +26,13 @@ function legacyMexalDocuments(order = {}, moduleCode = orderModuleCodeFromOrder(
 }
 
 function mergeMexalDocuments(documents = [], order = {}, moduleCode = orderModuleCodeFromOrder(order)) {
+  const scoped = filterOrderModuleDocuments(moduleCode, documents);
+  const numberKey = (document) => [document.tipo_documento, document.serie, document.numero]
+    .map((part) => String(part ?? "").trim()).join(":");
+  const persistedKeys = new Set(scoped.map(numberKey));
   const merged = [
-    ...filterOrderModuleDocuments(moduleCode, documents),
-    ...legacyMexalDocuments(order, moduleCode),
+    ...scoped,
+    ...legacyMexalDocuments(order, moduleCode).filter((document) => !persistedKeys.has(numberKey(document))),
   ];
 
   const seen = new Set();
@@ -42,7 +46,7 @@ function mergeMexalDocuments(documents = [], order = {}, moduleCode = orderModul
       return false;
     }
 
-    const key = `${type}:${serie}:${numero}`;
+    const key = `${type}:${serie}:${numero}:${document.anno ?? ""}`;
 
     if (seen.has(key)) {
       return false;

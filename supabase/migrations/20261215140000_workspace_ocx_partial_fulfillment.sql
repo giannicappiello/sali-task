@@ -55,7 +55,7 @@ begin
   if p_observed_at is null or p_observed_at > clock_timestamp() + interval '30 seconds' then
     raise exception 'Data lettura Mexal non valida';
   end if;
-  if source.stato_operativo = 'EVASO' or greatest(source.verificato_il, source.aggiornato_il) >= p_observed_at then return -1; end if;
+  if (source.stato_operativo = 'EVASO' and not p_missing) or greatest(source.verificato_il, source.aggiornato_il) >= p_observed_at then return -1; end if;
   select * into strict parent from public.ordini_testate where id = source.ordine_id for update;
   customer := parent.codice_cliente;
   if customer is null or p_missing is null or jsonb_typeof(p_lines) is distinct from 'array'

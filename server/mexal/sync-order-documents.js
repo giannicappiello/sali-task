@@ -97,9 +97,57 @@ export async function purgeEvictedOrderDocuments() {
   return { eliminati: 0, ordiniph: 0, ordinipr: 0, conservazione_permanente: true };
 }
 
-export async function syncOrderDocuments({ supabase, mexal, clientForYear = () => mexal, origin = "manual", reconcilePartialOcx = false }) {
-  const { data: documents, error } = await supabase.from("ordini_documenti_mexal").select("id,ordine_id,tipo_documento,modulo,sigla,serie,numero,anno,stato_operativo").not("numero", "is", null).neq("stato_operativo", "EVASO").neq("modulo", "ORDINIPH");
+const ORDER_DOCUMENT_COLUMNS = "id,ordine_id,tipo_documento,modulo,sigla,serie,numero,anno,stato_operativo";
+const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+
+export function parseOcxBatch(input) {
+  if (!input || !Array.isArray(input.ids) || input.ids.length < 1 || input.ids.length > 10
+    || input.ids.some((id) => typeof id !== "string" || !UUID.test(id)) || typeof input.dryRun !== "boolean") {
+    throw Object.assign(new Error("Indicare da 1 a 10 UUID OCX e dryRun true o false."), { status: 400 });
+  }
+  return { ids: [...new Set(input.ids.map((id) => id.toLowerCase()))], dryRun: input.dryRun };
+}
+
+async function evidenceForOcx(supabase, document, clientForYear) {
+  const { data: parent, error: parentError } = await supabase.from("ordini_testate")
+    .select("codice_cliente").eq("id", document.ordine_id).single();
+  if (parentError) throw parentError;
+  return collectOcxFulfillment({
+    document, customerCode: parent?.codice_cliente, clientForYear,
+    isMissing: isConfirmedMexalAbsence,
+    isAlreadyInvoicedOcm: (ref) => hasExactInvoiceForOcm(supabase, document.ordine_id, parent.codice_cliente, ref),
+  });
+}
+
+async function previewOcxBatch({ supabase, documents, clientForYear, skipped }) {
+  const outcomes = [];
+  for (const document of documents) {
+    try {
+      const evidence = await evidenceForOcx(supabase, document, clientForYear);
+      outcomes.push({ id: document.id, serie: document.serie, numero: document.numero,
+        outcome: evidence.missing ? "would_delete" : "would_refresh",
+        residual_lines: evidence.lines.length, ocm_references: evidence.documents.map(d => ({ serie: d.series, numero: d.number, anno: d.year })) });
+    } catch (error) {
+      outcomes.push({ id: document.id, serie: document.serie, numero: document.numero, outcome: "unverified",
+        message: String(error.message || "Errore Mexal").slice(0, 300) });
+    }
+  }
+  return { dry_run: true, processed: documents.length, skipped_ids: skipped, outcomes };
+}
+
+export async function syncOrderDocuments({ supabase, mexal, clientForYear = () => mexal, origin = "manual", reconcilePartialOcx = false, ocxBatch = null }) {
+  const batch = ocxBatch && parseOcxBatch(ocxBatch);
+  if (batch && !batch.dryRun && !reconcilePartialOcx) {
+    throw Object.assign(new Error("Scrittura OCX non abilitata. Usare il collaudo in sola lettura."), { status: 409 });
+  }
+  let query = supabase.from("ordini_documenti_mexal").select(ORDER_DOCUMENT_COLUMNS).not("numero", "is", null);
+  if (batch) query = query.eq("tipo_documento", "OCX").eq("modulo", "ORDINIPR").in("id", batch.ids);
+  else query = query.neq("stato_operativo", "EVASO").neq("modulo", "ORDINIPH");
+  const { data, error } = await query;
   if (error) throw error;
+  const documents = data || [];
+  const skipped = batch ? batch.ids.filter(id => !documents.some(document => document.id === id)) : [];
+  if (batch?.dryRun) return previewOcxBatch({ supabase, documents, clientForYear, skipped });
   const { data: run, error: runError } = await supabase.from("mexal_sync_runs").insert({ sync_type: "orders", status: "running", metadata: { source: origin, document_count: documents?.length || 0 } }).select("id").single();
   if (runError) throw runError;
   let open = 0; let derivedOcms = 0; let superseded = 0; let missingFromMexal = 0; let removedOcx = 0; let failed = 0; let cancelled = false; const errors = [];
@@ -112,14 +160,7 @@ export async function syncOrderDocuments({ supabase, mexal, clientForYear = () =
     const reconcileOcx = reconcilePartialOcx && document.tipo_documento === "OCX" && document.modulo === "ORDINIPR";
     try {
       if (reconcileOcx) {
-        const { data: parent, error: parentError } = await supabase.from("ordini_testate")
-          .select("codice_cliente").eq("id", document.ordine_id).single();
-        if (parentError) throw parentError;
-        const evidence = await collectOcxFulfillment({
-          document, customerCode: parent?.codice_cliente, clientForYear,
-          isMissing: isConfirmedMexalAbsence,
-          isAlreadyInvoicedOcm: (ref) => hasExactInvoiceForOcm(supabase, document.ordine_id, parent.codice_cliente, ref),
-        });
+        const evidence = await evidenceForOcx(supabase, document, clientForYear);
         if (await runStatus(supabase, run.id) !== "running") { cancelled = true; break; }
         const reason = warehouseReason(evidence.payload);
         const { data: imported, error: applyError } = await supabase.rpc("workspace_apply_ocx_fulfillment", {
@@ -153,7 +194,7 @@ export async function syncOrderDocuments({ supabase, mexal, clientForYear = () =
       }
     }
   }
-  const parentOrdersMissingFromMexal = await updateMissingParentOrders(supabase, (documents || []).map((document) => document.ordine_id));
+  const parentOrdersMissingFromMexal = batch ? 0 : await updateMissingParentOrders(supabase, (documents || []).map((document) => document.ordine_id));
   cancelled = cancelled || await runStatus(supabase, run.id) !== "running";
   const cleanup = { eliminati: 0, conservazione_permanente: true };
   const processed = open + missingFromMexal + removedOcx + failed + superseded;
@@ -161,19 +202,23 @@ export async function syncOrderDocuments({ supabase, mexal, clientForYear = () =
     const status = failed ? "completed_with_errors" : "completed";
     await supabase.from("mexal_sync_runs").update({ status, completed_at: new Date().toISOString(), processed, updated: open + missingFromMexal + removedOcx, failed, error_message: errors[0]?.message || null, metadata: { source: origin, aperti: open, assenti_mexal: missingFromMexal, ordini_assenti_mexal: parentOrdersMissingFromMexal, ocm_riconciliati: derivedOcms, ocx_eliminati: removedOcx, superati: superseded, cleanup, errors } }).eq("id", run.id).eq("status", "running");
   }
-  return { sync_run_id: run.id, processed, aperti: open, assenti_mexal: missingFromMexal, ordini_assenti_mexal: parentOrdersMissingFromMexal, ocm_riconciliati: derivedOcms, ocx_eliminati: removedOcx, superati: superseded, failed, cleanup, cancelled };
+  return { sync_run_id: run.id, ...(batch ? { skipped_ids: skipped } : {}), processed, aperti: open, assenti_mexal: missingFromMexal, ordini_assenti_mexal: parentOrdersMissingFromMexal, ocm_riconciliati: derivedOcms, ocx_eliminati: removedOcx, superati: superseded, failed, cleanup, cancelled };
 }
 
 export default async function handler(req, res) {
   const supabase = adminClient();
   try {
-    await verifyUser(req, supabase, { allowOrdersUser: true });
-    const mexal = buildMexalClient();
+    const requestedBatch = req.body?.ocxBatch;
+    const batch = requestedBatch == null ? null : parseOcxBatch(requestedBatch);
+    if (batch && req.method !== "POST") return res.status(405).json({ error: "Metodo non consentito." });
+    const authorization = await verifyUser(req, supabase, { allowOrdersUser: !batch });
+    if (batch && authorization?.isAdmin !== true) return res.status(403).json({ error: "Per il lotto OCX serve un amministratore Workspace." });
+    const mexal = buildMexalClient(batch ? { timeoutMs: 12000 } : {});
     const clients = new Map([[Number(mexal.anno), mexal]]);
     const clientForYear = (year) => {
-      if (!clients.has(year)) clients.set(year, buildMexalClient({ year }));
+      if (!clients.has(year)) clients.set(year, buildMexalClient(batch ? { year, timeoutMs: 12000 } : { year }));
       return clients.get(year);
     };
-    return res.status(200).json(await syncOrderDocuments({ supabase, mexal, clientForYear, origin: req.body?.origin || "manual", reconcilePartialOcx: globalThis.process?.env?.MEXAL_OCX_PARTIAL_SYNC_ENABLED === "true" }));
+    return res.status(200).json(await syncOrderDocuments({ supabase, mexal, clientForYear, origin: batch ? "ocx_batch" : req.body?.origin || "manual", ocxBatch: batch, reconcilePartialOcx: globalThis.process?.env?.MEXAL_OCX_PARTIAL_SYNC_ENABLED === "true" }));
   } catch (error) { return res.status(error.status || 500).json({ error: error.message || "Sincronizzazione documenti ordine non riuscita." }); }
 }

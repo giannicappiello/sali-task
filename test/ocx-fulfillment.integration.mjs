@@ -107,6 +107,15 @@ const mexal={
   },
   async orderHistory(){return {storia_ordine:[91,94].map(numero_documento=>({sigla_documento:"OC",serie_documento:1,numero_documento}))};},
 };
+const getRuns=async()=>Number((await db.query("select count(*) as n from mexal_sync_runs")).rows[0].n);
+const runsBefore=await getRuns();
+const preview=await syncOrderDocuments({supabase:supabaseFixture(),mexal,ocxBatch:{ids:[source,parentChild],dryRun:true}});
+assert.equal(preview.dry_run,true);
+assert.deepEqual(preview.skipped_ids,[parentChild]);
+assert.deepEqual(preview.outcomes.map(x=>[x.numero,x.outcome,x.residual_lines]),[["91","would_refresh",1]]);
+assert.equal(await getRuns(),runsBefore);
+assert.deepEqual((await lines()).rows.map(r=>[r.numero,r.quantita]),[["91","2"],["92","6"],["93","2"]]);
+await assert.rejects(syncOrderDocuments({supabase:supabaseFixture(),mexal,ocxBatch:{ids:[source],dryRun:false}}), /non abilitata/);
 let result=await syncOrderDocuments({supabase:supabaseFixture(),mexal,reconcilePartialOcx:true,origin:"isolated-fixture"});
 assert.equal(result.failed,0);
 assert.deepEqual((await lines()).rows.map(r=>[r.numero,r.quantita]),[["91","1"],["92","6"],["93","2"],["94","1"]]);
@@ -117,7 +126,8 @@ assert.equal((await db.query("select count(*)::int as n from ordini_documenti_me
 await db.exec("update ordini_documenti_mexal set stato_operativo='EVASO' where tipo_documento='OCM'");
 mode="gone";
 reads=0;
-result=await syncOrderDocuments({supabase:supabaseFixture(),mexal,reconcilePartialOcx:true,origin:"isolated-fixture"});
+result=await syncOrderDocuments({supabase:supabaseFixture(),mexal,reconcilePartialOcx:true,origin:"isolated-fixture",ocxBatch:{ids:[source,parentChild],dryRun:false}});
+assert.deepEqual(result.skipped_ids,[parentChild]);
 assert.equal(reads,2);
 assert.equal(result.ocx_eliminati,1);
 assert.equal((await db.query("select count(*)::int as n from ordini_documenti_mexal_righe where documento_mexal_id=$1",[source])).rows[0].n,0);
@@ -130,6 +140,6 @@ assert.equal((await db.query("select avvia_sync_ordine($1,gen_random_uuid()) as 
 result=await syncOrderDocuments({supabase:supabaseFixture(),mexal,reconcilePartialOcx:true,origin:"isolated-fixture"});
 assert.equal(result.ocx_eliminati,0);
 assert.equal((await db.query("select count(*)::int as n from ordini_documenti_mexal where tipo_documento='OCM'")).rows[0].n,4);
-console.log("Pass: actual Workspace sync handler + migrated isolated PostgreSQL, exact residue, new OCM, timeout, double absence, OCX/rows physically deleted, all four OCMs and invoice preserved, no resend or duplicate.");
+console.log("Pass: scoped dry-run has no writes, rejects other types, actual Workspace sync handler + isolated PostgreSQL, exact residue, new OCM, timeout, double absence, OCX/rows physically deleted, all four OCMs and invoice preserved, no resend or duplicate.");
 await db.close();
 

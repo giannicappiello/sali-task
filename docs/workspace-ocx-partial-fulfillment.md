@@ -22,3 +22,17 @@ con adattatore Supabase e risposte Mexal sintetiche. Non verifica il gateway nat
 PostgREST remoto; non esegue scritture aziendali. Verifica fisicamente che, a fronte di
 due assenze certe, le righe dell’OCX vengano cancellate senza toccare OCM o fatture,
 e che un ordine rimosso non possa essere reinviato.
+
+
+## Risincronizzazione una tantum dei documenti già esistenti
+Con la rotta di automazione Mexal di Workspace usare, da una sessione amministratore
+e in POST, il payload `{ "action": "run_now", "syncType": "orders", "ocxBatch": { "ids": ["<UUID documento OCX>"], "dryRun": true } }`.
+Congelare una lista degli UUID dei soli OCX Ordini PR compresi nello stesso snapshot;
+includere i già assenti nell'archivio solo come candidati da rileggere, non come ordini
+da eliminare senza verifica. Usare lotti da 1 a 10 UUID e un registro per ID di esiti
+e riprese. Il preflight non scrive neppure un registro sync; restituisce righe residue,
+riferimenti OCM e candidati all'eliminazione o non verificati senza esporre anagrafiche.
+Il successivo `dryRun: false` richiede la flag attiva e ripete le letture prima di scrivere.
+Non invocare la sincronizzazione generica di Ordini per risincronizzare solo gli OCX.
+Verificare il primo ID in produzione controllata prima dei restanti lotti; non
+applicare al buio candidati mancanti, righe con esito incerto o importi storici.

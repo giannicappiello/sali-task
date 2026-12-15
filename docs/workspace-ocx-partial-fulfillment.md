@@ -41,6 +41,6 @@ o il gateway Mexal di produzione e non eseguono scritture aziendali.
 4. Attivare le scritture in modo controllato dopo il confronto reale. Provare
    solo il primo OCX e verificare la fattura. Poi acquisire gli ID degli OCX
    da un'unica lettura e usare gruppi da 1–10 ID, ciascuno con preflight e
-   scrittura `dryRun:false` che ripete le letture. Registrare esiti e riprese
+   scrittura `dryRun:false` che ripete le letture. Tenere disattivate separatamente la cancellazione (`MEXAL_OCX_DELETE_ENABLED`) e la sincronizzazione automatica (`MEXAL_OCX_SCHEDULED_SYNC_ENABLED`) finché le rispettive verifiche non passano. Registrare esiti e riprese
    senza usare lo strumento generico per il recupero una tantum. Misurare i
    tempi del ciclo automatico prima di considerare terminato il rilascio.

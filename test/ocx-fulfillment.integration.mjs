@@ -101,7 +101,7 @@ const mexal={
     assert.ok(uri.endsWith("OC%2B1%2B91"));
     reads++;
     if(mode==="timeout") throw Object.assign(new Error("timeout"),{status:504});
-    if(mode==="gone") throw Object.assign(new Error("Documento non trovato"),{status:404});
+    if(mode==="gone") throw Object.assign(new Error('6001 - errore gestionale [Documento "OC1/91" non trovato]'),{status:404});
     return orderPayload(91,1);
   },
   async orderHistory(){throw new Error("No intermediate OCM lookups");},
@@ -126,6 +126,11 @@ await db.exec("update ordini_documenti_mexal set stato_operativo='EVASO' where t
 mode="gone";
 reads=0;
 result=await syncOrderDocuments({supabase:supabaseFixture(),mexal,reconcilePartialOcx:true,origin:"isolated-fixture",ocxBatch:{ids:[source,parentChild],dryRun:false}});
+assert.equal(result.failed,1);
+assert.equal(result.ocx_eliminati,0);
+assert.equal((await db.query("select count(*)::int as n from ordini_documenti_mexal where numero='91'")).rows[0].n,1);
+reads=0;
+result=await syncOrderDocuments({supabase:supabaseFixture(),mexal,reconcilePartialOcx:true,allowOcxDeletion:true,origin:"isolated-fixture",ocxBatch:{ids:[source,parentChild],dryRun:false}});
 assert.deepEqual(result.skipped_ids,[parentChild]);
 assert.equal(reads,2);
 assert.equal(result.ocx_eliminati,1);

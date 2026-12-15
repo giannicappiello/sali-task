@@ -30,12 +30,15 @@ export function isMissingMexalDocument(error) {
   const details = `${String(error?.message || "")} ${errorResponseText(error)}`;
   return status === 404 || status === 410 || /\b(404|410|1004)\b|non trovat[oa]|not found|risorsa specificata non.*trovat/i.test(details);
 }
-export function isConfirmedMexalAbsence(error) {
+export function isConfirmedMexalAbsence(error, reference) {
   const status = Number(error?.status || error?.mexalResponse?.status);
-  const message = String(error?.message || "");
-  if (![404, 410, 422].includes(status) || /intestatario|autorizz|permission|forbidden|timeout|ambig|terminale/i.test(message)) return false;
-  // An HTTP 404 alone could be a missing route or an intermediary response.
-  return /\bDocumento(?:[ \t]+[^\r\n]+)?[ \t]+non trovat[oa]\s*\]?\s*$/i.test(message);
+  const message = String(error?.message || "").trim();
+  if (![400, 404, 410, 422, 500].includes(status) || /intestatario|autorizz|permission|forbidden|timeout|ambig|terminale/i.test(message)) return false;
+  // The actual Mexal message includes the exact native reference. A bare HTTP
+  // error, mismatched document, or a generic failure is not proof of absence.
+  const nativeRef = /^(?:(6001) - errore gestionale \[)?Documento "(OC[0-9]+\/[0-9]+)" non trovato\]?$/i.exec(message);
+  if (!nativeRef || !reference || nativeRef[2].toUpperCase() !== `OC${Number(reference.serie)}/${Number(reference.numero)}`) return false;
+  return [404, 410, 422].includes(status) || (nativeRef[1] === "6001" && Boolean(error.mexalResponse));
 }
 export function isOrderFullyMissingFromMexal(documents = []) {
   const persisted = documents.filter((document) => String(document?.numero || "").trim());
@@ -97,7 +100,7 @@ async function evidenceForOcx(supabase, document, clientForYear) {
   if (parentError) throw parentError;
   return collectOcxFulfillment({
     document, customerCode: parent?.codice_cliente, clientForYear,
-    isMissing: isConfirmedMexalAbsence,
+    isMissing: (error) => isConfirmedMexalAbsence(error, document),
   });
 }
 
@@ -117,7 +120,7 @@ async function previewOcxBatch({ supabase, documents, clientForYear, skipped }) 
   return { dry_run: true, processed: documents.length, skipped_ids: skipped, outcomes };
 }
 
-export async function syncOrderDocuments({ supabase, mexal, clientForYear = () => mexal, origin = "manual", reconcilePartialOcx = false, ocxBatch = null }) {
+export async function syncOrderDocuments({ supabase, mexal, clientForYear = () => mexal, origin = "manual", reconcilePartialOcx = false, allowOcxDeletion = false, ocxBatch = null }) {
   const batch = ocxBatch && parseOcxBatch(ocxBatch);
   if (batch && !batch.dryRun && !reconcilePartialOcx) {
     throw Object.assign(new Error("Scrittura OCX non abilitata. Usare il collaudo in sola lettura."), { status: 409 });
@@ -144,6 +147,11 @@ export async function syncOrderDocuments({ supabase, mexal, clientForYear = () =
       if (reconcileOcx) {
         const evidence = await evidenceForOcx(supabase, document, clientForYear);
         if (await runStatus(supabase, run.id) !== "running") { cancelled = true; break; }
+        if (evidence.missing && !allowOcxDeletion) {
+          failed += 1;
+          errors.push({ id: document.id, message: "Assenza verificata. Eliminazione OCX non abilitata." });
+          continue;
+        }
         const reason = warehouseReason(evidence.payload);
         const { data: result, error: applyError } = await supabase.rpc("workspace_apply_ocx_fulfillment", {
           p_source: document.id, p_observed_at: now, p_payload: evidence.payload,
@@ -202,6 +210,6 @@ export default async function handler(req, res) {
       if (!clients.has(year)) clients.set(year, buildMexalClient(batch ? { year, timeoutMs: 12000 } : { year }));
       return clients.get(year);
     };
-    return res.status(200).json(await syncOrderDocuments({ supabase, mexal, clientForYear, origin: batch ? "ocx_batch" : req.body?.origin || "manual", ocxBatch: batch, reconcilePartialOcx: globalThis.process?.env?.MEXAL_OCX_PARTIAL_SYNC_ENABLED === "true" }));
+    return res.status(200).json(await syncOrderDocuments({ supabase, mexal, clientForYear, origin: batch ? "ocx_batch" : req.body?.origin || "manual", ocxBatch: batch, reconcilePartialOcx: globalThis.process?.env?.MEXAL_OCX_PARTIAL_SYNC_ENABLED === "true" && (Boolean(batch) || globalThis.process?.env?.MEXAL_OCX_SCHEDULED_SYNC_ENABLED === "true"), allowOcxDeletion: globalThis.process?.env?.MEXAL_OCX_DELETE_ENABLED === "true" }));
   } catch (error) { return res.status(error.status || 500).json({ error: error.message || "Sincronizzazione documenti ordine non riuscita." }); }
 }

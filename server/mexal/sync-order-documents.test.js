@@ -23,12 +23,17 @@ test("lo storico non viene cancellato neppure dai vecchi comandi di pulizia", as
  assert.equal(result.conservazione_permanente,true);
 });
 
-test("rimozione OCX rifiuta timeouts, permessi e assenza ambigua", () => {
- assert.equal(isConfirmedMexalAbsence({status:404,message:"Not found"}),false);
- assert.equal(isConfirmedMexalAbsence({status:422,message:'Documento "OC1/91" non trovato]'}),true);
- assert.equal(isConfirmedMexalAbsence({status:404,message:"Documento non trovato o con intestatario diverso"}),false);
- assert.equal(isConfirmedMexalAbsence({status:403,message:"Documento non trovato"}),false);
- assert.equal(isConfirmedMexalAbsence({status:504,message:"Timeout"}),false);
+test("rimozione OCX richiede il riferimento esatto attestato da Mexal", () => {
+ const ref={serie:1,numero:"17657"};
+ const observed='6001 - errore gestionale [Documento "OC1/17657" non trovato]';
+ assert.equal(isConfirmedMexalAbsence({status:404,message:"Not found"},ref),false);
+ assert.equal(isConfirmedMexalAbsence({status:422,message:'Documento "OC1/17657" non trovato'},ref),true);
+ assert.equal(isConfirmedMexalAbsence({status:404,message:'Documento "OC1/91" non trovato'},ref),false);
+ assert.equal(isConfirmedMexalAbsence({status:500,mexalResponse:{status:500},message:observed},ref),true);
+ assert.equal(isConfirmedMexalAbsence({status:500,message:observed},ref),false);
+ assert.equal(isConfirmedMexalAbsence({status:403,message:observed},ref),false);
+ assert.equal(isConfirmedMexalAbsence({status:504,message:observed},ref),false);
+ assert.equal(isConfirmedMexalAbsence({status:404,message:'Documento "OC1/17657" non trovato o con intestatario diverso'},ref),false);
 });
 
 test("lotto OCX: massimo dieci identificativi esatti e modalità esplicita", () => {

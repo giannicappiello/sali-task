@@ -50,6 +50,12 @@ export async function startMexalSync(syncType) {
   return invokeMexalApi("/api/mexal/automation", { action: "run_now", syncType });
 }
 
+export async function previewMexalOcx(documentId) {
+  return invokeMexalApi("/api/mexal/automation", {
+    action: "run_now", syncType: "orders", ocxBatch: { ids: [documentId], dryRun: true },
+  });
+}
+
 export async function invokeProductsDryRun(articlePrefix = "PB") {
   return invokeMexalApi("/api/mexal/automation", {
     action: "run_now", syncType: "products", dryRun: true, articlePrefix, origin: "integrations",

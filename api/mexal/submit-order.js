@@ -218,7 +218,7 @@ export default async function handler(req, res) {
     for (const kind of requiredKinds) {
       if (await stopRequested(admin, orderId, syncToken)) break;
       await heartbeat(admin, orderId, syncToken);
-      const { data: savedDocument, error: savedDocumentError } = await admin.from("ordini_documenti_mexal").select("*").eq("ordine_id", orderId).eq("tipo_documento", kind).maybeSingle();
+      const { data: savedDocument, error: savedDocumentError } = await admin.from("ordini_documenti_mexal").select("*").eq("ordine_id", orderId).eq("tipo_documento", kind).eq("chiave_evasione", "").maybeSingle();
       if (savedDocumentError) throw savedDocumentError;
       const options = documentOptions(documentConfig, kind);
       const existingDocument = savedDocument?.numero ? savedDocument : done.has(kind) ? { numero: order[`numero_${kind.toLowerCase()}`], serie: options.serie, cod_modulo: options.moduleCode, tentativi: 0 } : null;
@@ -227,11 +227,11 @@ export default async function handler(req, res) {
           const reconciled = await mexal.getJson(`/documenti/ordini-clienti/OC+${encodeURIComponent(existingDocument.serie)}+${encodeURIComponent(existingDocument.numero)}`);
           const outcome = reconciliationFailure(null, existingDocument.cod_modulo, reconciled);
           if (outcome) throw Object.assign(new Error(`Riconciliazione ${kind}: ${outcome.errore}`), { reconciliationState: outcome.stato });
-          const { data: reconciledDocument, error: reconciledSaveError } = await admin.from("ordini_documenti_mexal").upsert({ ordine_id: orderId, tipo_documento: kind, modulo: workspaceModule(order), anno: new Date(order.data_ordine || Date.now()).getFullYear(), stato: "reconciled", stato_operativo: "APERTO", presente_in_mexal: true, sigla: "OC", serie: existingDocument.serie, numero: existingDocument.numero, cod_modulo: existingDocument.cod_modulo, verificato_il: new Date().toISOString(), ultimo_sync_mexal: new Date().toISOString(), errore: null, aggiornato_il: new Date().toISOString() }).select("id").single();
+          const { data: reconciledDocument, error: reconciledSaveError } = await admin.from("ordini_documenti_mexal").upsert({ ordine_id: orderId, tipo_documento: kind, chiave_evasione: "", modulo: workspaceModule(order), anno: new Date(order.data_ordine || Date.now()).getFullYear(), stato: "reconciled", stato_operativo: "APERTO", presente_in_mexal: true, sigla: "OC", serie: existingDocument.serie, numero: existingDocument.numero, cod_modulo: existingDocument.cod_modulo, verificato_il: new Date().toISOString(), ultimo_sync_mexal: new Date().toISOString(), errore: null, aggiornato_il: new Date().toISOString() }, { onConflict: "ordine_id,tipo_documento,chiave_evasione" }).select("id").single();
           if (reconciledSaveError) throw reconciledSaveError;
           await saveDocumentLines(admin, reconciledDocument.id, classified[kind]);
           documents.push({ kind, numero: existingDocument.numero, reconciled: true }); continue;
-        } catch (error) { const outcome = error.reconciliationState ? { stato: error.reconciliationState, errore: error.message } : reconciliationFailure(error, existingDocument.cod_modulo); failures.push({ kind, error: outcome?.errore || error.message }); await admin.from("ordini_documenti_mexal").upsert({ ordine_id: orderId, tipo_documento: kind, stato: outcome?.stato || "temporary_error", sigla: "OC", serie: existingDocument.serie, numero: existingDocument.numero, cod_modulo: existingDocument.cod_modulo, tentativi: Number(existingDocument.tentativi || 0) + 1, errore: outcome?.errore || error.message, aggiornato_il: new Date().toISOString() }); continue; }
+        } catch (error) { const outcome = error.reconciliationState ? { stato: error.reconciliationState, errore: error.message } : reconciliationFailure(error, existingDocument.cod_modulo); failures.push({ kind, error: outcome?.errore || error.message }); await admin.from("ordini_documenti_mexal").upsert({ ordine_id: orderId, tipo_documento: kind, chiave_evasione: "", stato: outcome?.stato || "temporary_error", sigla: "OC", serie: existingDocument.serie, numero: existingDocument.numero, cod_modulo: existingDocument.cod_modulo, tentativi: Number(existingDocument.tentativi || 0) + 1, errore: outcome?.errore || error.message, aggiornato_il: new Date().toISOString() }, { onConflict: "ordine_id,tipo_documento,chiave_evasione" }); continue; }
       }
       const payload = buildMexalOrderDocument(order, kind, classified[kind], documentOptions(documentConfig, kind));
       const startedAt = new Date().toISOString();
@@ -248,7 +248,7 @@ export default async function handler(req, res) {
           throw error;
         }
         documents.push({ kind, numero });
-        const { data: createdDocument, error: createdSaveError } = await admin.from("ordini_documenti_mexal").upsert({ ordine_id: orderId, tipo_documento: kind, modulo: workspaceModule(order), anno: new Date(order.data_ordine || Date.now()).getFullYear(), stato: "created", stato_operativo: "APERTO", presente_in_mexal: true, sigla: "OC", serie: reference.serie || options.serie, numero, cod_modulo: options.moduleCode, tentativi: Number(savedDocument?.tentativi || 0) + 1, errore: null, risposta: { result, diagnostics }, creato_il: new Date().toISOString(), ultimo_sync_mexal: new Date().toISOString(), aggiornato_il: new Date().toISOString() }).select("id").single();
+        const { data: createdDocument, error: createdSaveError } = await admin.from("ordini_documenti_mexal").upsert({ ordine_id: orderId, tipo_documento: kind, chiave_evasione: "", modulo: workspaceModule(order), anno: new Date(order.data_ordine || Date.now()).getFullYear(), stato: "created", stato_operativo: "APERTO", presente_in_mexal: true, sigla: "OC", serie: reference.serie || options.serie, numero, cod_modulo: options.moduleCode, tentativi: Number(savedDocument?.tentativi || 0) + 1, errore: null, risposta: { result, diagnostics }, creato_il: new Date().toISOString(), ultimo_sync_mexal: new Date().toISOString(), aggiornato_il: new Date().toISOString() }, { onConflict: "ordine_id,tipo_documento,chiave_evasione" }).select("id").single();
         if (createdSaveError) throw createdSaveError;
         await saveDocumentLines(admin, createdDocument.id, classified[kind]);
         await admin.from("ordini_sync_mexal_log").insert({ ordine_id: orderId, tipo_documento: kind, stato: "successo", payload, risposta: { result, diagnostics, sourceLines }, iniziato_il: startedAt, completato_il: new Date().toISOString() });
@@ -259,7 +259,7 @@ export default async function handler(req, res) {
         failures.push({ kind, error: error.message });
         console.error("Mexal order document failed", { orderId, kind, error: error.message, payload, ...diagnosticRecord });
         const options = documentOptions(documentConfig, kind);
-        await admin.from("ordini_documenti_mexal").upsert({ ordine_id: orderId, tipo_documento: kind, modulo: workspaceModule(order), anno: new Date(order.data_ordine || Date.now()).getFullYear(), stato: "failed", stato_operativo: "ERRORE", sigla: "OC", serie: options.serie, cod_modulo: options.moduleCode, tentativi: Number(savedDocument?.tentativi || 0) + 1, errore: error.message, risposta: diagnosticRecord, aggiornato_il: new Date().toISOString() });
+        await admin.from("ordini_documenti_mexal").upsert({ ordine_id: orderId, tipo_documento: kind, chiave_evasione: "", modulo: workspaceModule(order), anno: new Date(order.data_ordine || Date.now()).getFullYear(), stato: "failed", stato_operativo: "ERRORE", sigla: "OC", serie: options.serie, cod_modulo: options.moduleCode, tentativi: Number(savedDocument?.tentativi || 0) + 1, errore: error.message, risposta: diagnosticRecord, aggiornato_il: new Date().toISOString() }, { onConflict: "ordine_id,tipo_documento,chiave_evasione" });
         await admin.from("ordini_sync_mexal_log").insert({ ordine_id: orderId, tipo_documento: kind, stato: "errore", payload, risposta: diagnosticRecord, errore: error.message, iniziato_il: startedAt, completato_il: new Date().toISOString() });
       }
     }

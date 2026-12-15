@@ -145,3 +145,7 @@
 .pc-modal > header { top:0; }
 .pc-modal > header h2 { min-width:0; overflow-wrap:anywhere; }
 .pc-modal > header > button { flex-shrink:0; min-width:44px; min-height:44px; }
+
+.pc-history-stamps{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;width:100%}.pc-history-card .pc-filling-history-footer{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:center;margin-top:5px}.pc-history-total{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:12px;color:#14253d}.pc-history-total strong{font-variant-numeric:tabular-nums;white-space:nowrap}.pc-filling-history-footer .pc-history-stamps{justify-content:flex-end;gap:2px;flex-direction:column;text-align:right;font-size:10px;line-height:12px}@media(max-width:420px){.pc-history-card .pc-filling-history-footer{grid-template-columns:1fr;gap:8px}}
+
+.pc-history-card-filling .pc-history-metrics{gap:6px 10px;margin-top:9px}

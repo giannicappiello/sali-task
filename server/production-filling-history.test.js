@@ -14,6 +14,37 @@ const work=(id=1,phase="Confezionamento",goodQuantity=500)=>({id,machineId:2,ord
 const evidence=()=>({id:10,unit:"PZ",quantity:1000,baseline:{quantity:1000,operations:[{type:"Packaging",impiantoId:2,start:"2026-09-07T09:00:00",end:"2026-09-08T12:00:00",operators:2}]},works:[work()]});
 const calc=(e=evidence(),h=fillingFixtureHistory(),s=settings(),context=null)=>calculateRecord(e,{settings:s},{},{},undefined,null,context||{history:h});
 
+test("total pieces includes filling and cartoning for productivity and unit labor",()=>{
+ const source={...fillingFixtureHistory(),completedPieces:85101,cartoningPieces:17031,calendarShifts:9,packagingOperatorsCount:10};
+ const before=structuredClone(source),h=withAdditionalFillingShifts(source,{});
+ assert.equal(h.totalPieces,102132);assert.equal(h.productivity,11348);
+ assert.equal(fillingUnitLabor(h,37),2960/11348);assert.deepEqual(source,before);
+ assert.equal(fillingHistorySummary(h).totalPieces,102132);
+});
+
+test("missing cartoning is not treated as zero and valid zero cartoning is included",()=>{
+ for(const cartoningPieces of [null,undefined,-1,"",NaN]){
+  const h=withAdditionalFillingShifts({...fillingFixtureHistory(),cartoningPieces},{});
+  assert.equal(h.totalPieces,null);assert.equal(h.productivity,null);assert.equal(fillingUnitLabor(h,40),null);
+ }
+ const h=withAdditionalFillingShifts({...fillingFixtureHistory(),cartoningPieces:0},{});
+ assert.equal(h.totalPieces,3200);assert.equal(h.productivity,800);
+});
+
+test("selected period totals use closed phases once, excluding open and out-of-period works",()=>{
+ const source={...fillingFixtureHistory(),asOfLocal:"2026-09-10T18:00:00",works:[
+  work(),work(),work(2,"Astucciatura",300),
+  {...work(3,"Astucciatura",1000),state:"InProduzione"},
+  {...work(4,"Astucciatura",2000),end:"2026-09-11T12:00:00"},
+  {...work(5,"Confezionamento",4000),end:"2026-09-07T12:00:00"},
+ ]};
+ const h=withAdditionalFillingShifts(source,{historyFrom:"2026-09-08"});
+ assert.equal(h.completedPieces,500);assert.equal(h.cartoningPieces,300);
+ assert.equal(h.totalPieces,800);assert.equal(h.productivity,800/h.calendarShifts);
+ const invalid=withAdditionalFillingShifts({...source,works:[work(),work(2,"Astucciatura",null)]},{historyFrom:"2026-09-08"});
+ assert.equal(invalid.totalPieces,null);assert.equal(invalid.productivity,null);
+});
+
 test("department 4 × 40 × 8 / 800 pieces per shift = 1.6 per piece, not times work turns",()=>{
  const r=calc();assert.equal(r.fillingUnitLabor,1.6);assert.equal(r.plannedLabor,1600);assert.equal(r.actualLabor,800);
  assert.equal(r.phases[0].actualLaborPieces,500);assert.equal(r.phases[0].actualCostPersonHours,null);
@@ -59,7 +90,7 @@ test("extra shifts use same calendar as station including idle shifts and exclud
  const h={...fillingFixtureHistory(),asOfLocal:"2026-09-08T18:00:00",works:[{...work(),end:"2026-09-07T12:00:00"},work(2,"Astucciatura",500)]};
  const s=settings();s.shifts.push({name:"Secondo",start:"17:00",end:"23:00",days:[1,2,3,4,5],breakMinutes:0});
  const r=withAdditionalFillingShifts(h,s);assert.equal(r.calendarShifts,3);assert.equal(r.completedPieces,500);
- assert.equal(r.productivity,500/3);assert.equal(r.cartoningPieces,500);
+ assert.equal(r.totalPieces,1000);assert.equal(r.productivity,1000/3);assert.equal(r.cartoningPieces,500);
  assert.throws(()=>withAdditionalFillingShifts(h,{...s,shifts:[s.shifts[0],{...s.shifts[1],start:"16:00"}]}),/sovrappone/);
  const invalid=withAdditionalFillingShifts({...h,works:[{...h.works[0],unit:"KG"}]},s);assert.equal(invalid.productivity,null);
 });

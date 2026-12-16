@@ -31,7 +31,7 @@ export default function AmazonRefunds({connections,period,refreshKey}){
  const visible=filtered.slice(page*25,(page+1)*25),total=filtered.reduce((sum,row)=>sum+Number(row.gross || 0),0);
  const warning=connections.find(c=>c.provider_code==='amazon_sp_api' && c.amazon_refund_state?.lastError)?.amazon_refund_state.lastError;
  return <details className="panel crm-panel crm-catalog-disclosure" open><summary>Rimborsi Amazon · {rows.length}</summary>
-  <p>COX con quantità negative dalla data del rimborso. L’articolo rientra nel magazzino 4 solo dopo conferma Amazon di vendibilità; altrimenti viene usato RESOAMAZON. Le conferme successive aggiornano lo stesso COX.</p>
+  <p>L’articolo rientra nel magazzino 4 solo dopo conferma Amazon di vendibilità. I rimborsi commerciali senza restituzione non movimentano la giacenza.</p>
   {warning?<div className="crm-message error">Sincronizzazione rimborsi da riprendere: {warning}</div>:null}
   {error?<div className="crm-message error">{error}</div>:null}
   <label>Cerca numero ordine <input value={filter} onChange={event=>{setFilter(event.target.value);setPage(0);}} placeholder="Numero ordine Amazon"/></label>
@@ -39,7 +39,7 @@ export default function AmazonRefunds({connections,period,refreshKey}){
   <div className="crm-table-wrap"><table className="crm-table"><thead><tr><th>Data rimborso</th><th>Ordine</th><th>Prodotti e rientro merce</th><th>Importo</th><th>COX reso</th></tr></thead><tbody>
    {visible.map(row=><tr key={row.id}><td>{formatDate(row.posted_at)}</td><td>{row.amazon_order_id}{row.source_status==='DEFERRED'?<small> · Differito da Amazon</small>:null}</td><td>{row.items.map(item=>{
     const confirmation=row.disposition_summary?.items?.find(d=>d.line_id===item.line_id),sellable=confirmation?.sellableQuantity || 0;
-    return <div key={item.line_id}>{item.sku} · {item.quantity} pz <small>{sellable?`${sellable} vendibili confermati`:confirmation?.physicalStatus==='NOT_SELLABLE'?'RESOAMAZON: non vendibile':'RESOAMAZON: vendibilità non confermata'}</small></div>;
+    return <div key={item.line_id}>{item.sku} · {item.adjustment_kind==='commercial_goodwill'?'Rimborso parziale':`${item.quantity} pz`} <small>{item.adjustment_kind==='commercial_goodwill'?'Nessun rientro merce':sellable?`${sellable} vendibili confermati`:confirmation?.physicalStatus==='NOT_SELLABLE'?'RESOAMAZON: non vendibile':'RESOAMAZON: vendibilità non confermata'}</small></div>;
    })}</td><td>{row.gross==null?'Da verificare':formatMoney(-Number(row.gross))}</td><td><span>{labels[row.export_status] || row.export_status} · </span><AmazonCoxStatus status={row.cox_reference?'emitted':null} reference={row.cox_reference} error={row.error}/>{!row.cox_reference && row.error?<small>{row.error}</small>:null}</td></tr>)}
   </tbody></table>{!visible.length && !loading?<div className="crm-empty">Nessun rimborso acquisito nel periodo selezionato.</div>:null}</div>
   <div className="crm-pagination"><button type="button" disabled={!page} onClick={()=>setPage(p=>p-1)}>Precedente</button><span>Pagina {page+1} · {filtered.length} rimborsi</span><button type="button" disabled={(page+1)*25>=filtered.length} onClick={()=>setPage(p=>p+1)}>Successiva</button></div>

@@ -244,6 +244,20 @@ export default async function handler(req, res) {
       if (!clients.has(year)) clients.set(year, buildMexalClient(batch ? { year, timeoutMs: 12000 } : { year }));
       return clients.get(year);
     };
-    return res.status(200).json(await syncOrderDocuments({ supabase, mexal, clientForYear, origin: batch ? (batch.kind && batch.kind !== "OCX" ? "oci_batch" : "ocx_batch") : req.body?.origin || "manual", ocxBatch: batch, reconcileOci: globalThis.process?.env?.MEXAL_OCI_LIFECYCLE_ENABLED === "true" && (Boolean(batch) || (!authorization && req.body?.origin === "worker" && globalThis.process?.env?.MEXAL_OCI_SCHEDULED_SYNC_ENABLED === "true")), reconcilePartialOcx: globalThis.process?.env?.MEXAL_OCX_PARTIAL_SYNC_ENABLED === "true" && (Boolean(batch) || globalThis.process?.env?.MEXAL_OCX_SCHEDULED_SYNC_ENABLED === "true"), allowOcxDeletion: globalThis.process?.env?.MEXAL_OCX_DELETE_ENABLED === "true" }));
+    const scheduledOci = !batch && !authorization && req.body?.origin === "worker"
+      && globalThis.process?.env?.MEXAL_OCI_SCHEDULED_SYNC_ENABLED === "true";
+    let ociDeadline;
+    const ociClients = new Map();
+    function boundedClientForYear(year) {
+      ociDeadline ??= Date.now() + 90000;
+      if (!ociClients.has(year)) ociClients.set(year, buildMexalClient({year,timeoutMs:8000}));
+      const native = ociClients.get(year);
+      const guard = operation => (...args) => {
+        if (Date.now() >= ociDeadline) throw new Error("Budget OCI del ciclo esaurito: riprovare al prossimo ciclo.");
+        return operation.apply(native, args);
+      };
+      return { getJson:guard(native.getJson),orderHistory:guard(native.orderHistory) };
+    }
+    return res.status(200).json(await syncOrderDocuments({ supabase, mexal, clientForYear: scheduledOci ? boundedClientForYear : clientForYear, origin: batch ? (batch.kind && batch.kind !== "OCX" ? "oci_batch" : "ocx_batch") : req.body?.origin || "manual", ocxBatch: batch, reconcileOci: globalThis.process?.env?.MEXAL_OCI_LIFECYCLE_ENABLED === "true" && (Boolean(batch) || (!authorization && req.body?.origin === "worker" && globalThis.process?.env?.MEXAL_OCI_SCHEDULED_SYNC_ENABLED === "true")), reconcilePartialOcx: globalThis.process?.env?.MEXAL_OCX_PARTIAL_SYNC_ENABLED === "true" && (Boolean(batch) || globalThis.process?.env?.MEXAL_OCX_SCHEDULED_SYNC_ENABLED === "true"), allowOcxDeletion: globalThis.process?.env?.MEXAL_OCX_DELETE_ENABLED === "true" }));
   } catch (error) { return res.status(error.status || 500).json({ error: error.message || "Sincronizzazione documenti ordine non riuscita." }); }
 }

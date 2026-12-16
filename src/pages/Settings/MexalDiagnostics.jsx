@@ -3,6 +3,7 @@ import { ArrowLeft, Download, Play, RefreshCw } from "lucide-react";
 import { useAuth } from "../../contexts/AuthContext";
 import useBackNavigation from "../../hooks/useBackNavigation";
 import { supabase } from "../../lib/supabaseClient";
+import MexalOcxBatches from "./MexalOcxBatches";
 
 async function postDiagnostics(body) {
   const { data: { session }, error: sessionError } = await supabase.auth.getSession();
@@ -157,6 +158,7 @@ export default function MexalDiagnostics() {
   if (!isAdminUser) return <div className="orders-empty">Diagnostica Mexal riservata agli amministratori.</div>;
 
   return <div className="settings-page v4-page mexal-diagnostics-page">
+    <MexalOcxBatches />
     <section className="panel settings-panel"><h3>Diagnostica collegamento OCM e BCF</h3><label>Identificativo allestimento<input value={preparationId} onChange={event=>setPreparationId(event.target.value)}/></label><button type="button" disabled={!!loading || !preparationId} onClick={()=>void executePreparationDdt()}>Leggi collegamento OCM e BCF</button>{preparationDdt && <JsonPanel title="Collegamento OCM e BCF reale" value={preparationDdt}/>}</section>
     <section className="panel settings-panel">
       <div className="panel-header"><h3>Verifica collegamento DDT Mexal</h3></div>

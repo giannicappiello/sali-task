@@ -5,6 +5,7 @@ import autoTable from "jspdf-autotable";
 import * as XLSX from "xlsx";
 import { supabase } from "../../../lib/supabaseClient";
 import useBackNavigation from "../../../hooks/useBackNavigation";
+import { invoiceProductCategory, loadInvoiceProductCategories } from "../../orders/services/invoiceProductCategories";
 import useOrdersAccess from "../../orders/pages/useOrdersAccess";
 import {
   normalizeWarehouseReasonCode,
@@ -72,7 +73,7 @@ async function loadProductMap(lines) {
   const products = await loadByIds("prodotti", "codice", codes);
   return new Map(products.map((product) => [String(product.codice), product]));
 }
-function createRecords(source, headers, lines, productMap) {
+function createRecords(source, headers, lines, productMap, invoiceCategories = new Map()) {
   const grouped = new Map();
   lines.forEach((line) => {
     const key = source === "invoices" ? line.fattura_id : line.ordine_id;
@@ -104,7 +105,7 @@ function createRecords(source, headers, lines, productMap) {
         customer_code: header.codice_cliente || "", customer: text(header.ragione_sociale_cliente, header.codice_cliente),
         agent_code: header.codice_agente_mexal || "", agent: text(header.agente_nome, header.nome_agente, header.codice_agente_mexal),
         status: text(header.stato, header.stato_sincronizzazione), product_code: line?.codice_articolo || "", product: line?.descrizione || product.nome || "",
-        category: text(product.categoria_mexal, product.categoria, jsonValue(productJson, "categoria", "descr_categoria", "categoria_articolo")),
+        category: source === "invoices" ? invoiceProductCategory(invoiceCategories, line?.codice_articolo) : text(product.categoria_mexal, product.categoria, jsonValue(productJson, "categoria", "descr_categoria", "categoria_articolo")),
         subcategory: text(product.sottocategoria_mexal, product.sottocategoria, jsonValue(productJson, "sottocategoria", "descr_sottocategoria")),
         warehouse_reason: warehouseReasonName(header, headerJson, lineJson),
         warehouse: text(jsonValue(headerJson, "id_magazzino", "magazzino", "cod_magazzino"), jsonValue(lineJson, "id_magazzino", "magazzino")),
@@ -219,7 +220,11 @@ export default function CommercialPivotAnalysis({ source }) {
         return next;
       }, config.columns);
       const lines = await loadByIds(config.lines, source === "invoices" ? "fattura_id" : "ordine_id", headers.map((item) => item.id));
-      setRecords(createRecords(source, headers, lines, await loadProductMap(lines)));
+      const [productMap, invoiceCategories] = await Promise.all([
+        loadProductMap(lines),
+        source === "invoices" ? loadInvoiceProductCategories(supabase, lines) : undefined,
+      ]);
+      setRecords(createRecords(source, headers, lines, productMap, invoiceCategories));
     } catch (loadError) { setError(loadError.message || "Caricamento non riuscito."); } finally { setLoading(false); }
   }
   useEffect(() => {

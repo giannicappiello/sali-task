@@ -15,6 +15,7 @@ import { ArrowLeft, Download, Edit3, OctagonX, RefreshCw, Send, Trash2 } from "l
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { supabase } from "../../../lib/supabaseClient";
 import { useAuth } from "../../../contexts/AuthContext";
+import { previewMexalOcx } from "../../integrations/services/mexalSyncService";
 import useBackNavigation from "../../../hooks/useBackNavigation";
 import { useOrdersModule } from "../ordersModuleContext";
 import { deleteOrder, downloadOrderPdf, enqueueOrderConfirmationEmail, loadOrderDetail, recoverOrderSync, stopOrderSync, submitOrderToMexal, updateOrder } from "../services/orderFulfillment";
@@ -32,6 +33,38 @@ function childStatusClass(document) {
   if (document.stato_operativo === "EVASO") return "evaso";
   if (document.stato_operativo === "APERTO") return "inviato-mexal";
   return "errore";
+}
+
+function OcxResidualCheck({ document }) {
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState("");
+  async function check() {
+    setBusy(true);
+    setResult("");
+    try {
+      const response = await previewMexalOcx(document.id);
+      if (response?.dry_run !== true) throw new Error("Il servizio non ha confermato la verifica in sola lettura.");
+      const row = response.outcomes?.find(item => item.id === document.id);
+      if (!row) throw new Error("OCX non presente nel perimetro di verifica.");
+      if (row.outcome === "would_refresh") {
+        setResult(`Residuo Mexal: ${row.residual_lines} righe, quantità totale ${row.residual_quantity}. Nessuna modifica.`);
+      } else if (row.outcome === "would_delete") {
+        setResult("Mexal conferma l’assenza del documento. Nessuna eliminazione eseguita.");
+      } else {
+        setResult(`Residuo non verificato: ${row.message || "risposta non conclusiva"}`);
+      }
+    } catch (error) {
+      setResult(error.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return <div>
+    <button type="button" className="orders-secondary" disabled={busy} onClick={check}>
+      {busy ? "Verifica residuo in corso…" : "Verifica residuo OCX (sola lettura)"}
+    </button>
+    <p role="status">{result}</p>
+  </div>;
 }
 
 export default function OrderDetail() {
@@ -303,6 +336,8 @@ export default function OrderDetail() {
                 <td>{line.sconto || "-"}</td>
               </tr>)}</tbody>
             </table></div>
+            {isAdminUser && document.modulo === "ORDINIPR" && document.tipo_documento === "OCX" &&
+              document.id && document.numero && <OcxResidualCheck document={document} />}
             {!document.righe?.length && <p className="orders-child-document-empty">Nessun prodotto salvato per questo documento.</p>}
           </article>)}
         </div>

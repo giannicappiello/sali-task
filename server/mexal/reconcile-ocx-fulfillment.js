@@ -47,7 +47,7 @@ async function readOrder(client, ref) {
   return doc;
 }
 
-export async function collectOcxFulfillment({ clientForYear, document, customerCode, isMissing = () => false }) {
+export async function collectOcxFulfillment({ clientForYear, document, customerCode, isMissing = () => false, expectedModule = "X" }) {
   assert(document.sigla === "OC" && [document.serie, document.numero, document.anno].every(positiveId) && text(customerCode), "Identità OCX incompleta.");
   const source = { series: Number(document.serie), number: Number(document.numero), year: Number(document.anno) };
   const client = clientForYear(source.year);
@@ -59,7 +59,7 @@ export async function collectOcxFulfillment({ clientForYear, document, customerC
     if (!isMissing(error)) throw error;
     missing = true;
   }
-  if (!missing) assert(initial.cod_modulo === "X" && text(initial.cod_conto) === text(customerCode), "L'OCX Mexal non corrisponde all'ordine Workspace.");
+  if (!missing) assert(initial.cod_modulo === expectedModule && text(initial.cod_conto) === text(customerCode), "Il modulo o il cliente Mexal non corrisponde al documento Workspace.");
   const lines = missing ? [] : detailRows(initial);
   assert(missing || lines.length > 0, "OCX senza residuo positivo: verificare la chiusura prima di modificare lo storico.");
   if (missing) {
@@ -72,7 +72,7 @@ export async function collectOcxFulfillment({ clientForYear, document, customerC
     throw new Error("L'OCX è ricomparso durante la verifica: nessuna eliminazione.");
   }
   const confirmed = await readOrder(client, source);
-  assert(confirmed.cod_modulo === "X" && text(confirmed.cod_conto) === text(customerCode) &&
+  assert(confirmed.cod_modulo === expectedModule && text(confirmed.cod_conto) === text(customerCode) &&
     JSON.stringify(detailRows(confirmed)) === JSON.stringify(lines), "OCX cambiato durante la lettura; riprovare al prossimo ciclo.");
   return { payload: confirmed, lines, missing: false };
 }

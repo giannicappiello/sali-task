@@ -6,10 +6,11 @@ const db = new PGlite();
 const order='00000000-0000-0000-0000-000000000001', source='00000000-0000-0000-0000-000000000002', parentChild='00000000-0000-0000-0000-000000000003';
 await db.exec(`
 create role anon; create role authenticated; create role service_role;
-create table ordini_testate(id uuid primary key,codice_cliente text,numero_ocx text,stato_sincronizzazione text default 'completato', modulo_ordini text default 'prof',data_ordine date, mexal_sigla text,mexal_serie integer,mexal_numero text,mexal_anno integer,
+create table ordini_testate(id uuid primary key,codice_cliente text,numero_ocx text,numero_oci text,stato_sincronizzazione text default 'completato', modulo_ordini text default 'prof',data_ordine date, mexal_sigla text,mexal_serie integer,mexal_numero text,mexal_anno integer,
 sync_token uuid,arresto_sync_richiesto boolean,arresto_sync_richiesto_il timestamptz,arresto_sync_richiesto_da uuid,
 sincronizzazione_iniziata_il timestamptz,sincronizzazione_heartbeat_il timestamptz,ultimo_tentativo_sync timestamptz,errore_sincronizzazione text);
 create table workspace_order_mexal_references(ordine_id uuid,codice_cliente text,sigla text,serie int,numero text,anno int,source text,unique(ordine_id,codice_cliente,sigla,serie,numero,anno));
+create table workspace_invoice_reference_index(fattura_id uuid,codice_cliente text,sigla text,serie int,numero text,anno int);
 create table test_invoice(id int primary key,ordine_id uuid references ordini_testate);
 create table mexal_sync_runs(id uuid primary key default gen_random_uuid(),sync_type text,status text, metadata jsonb,completed_at timestamptz,processed int,updated int,failed int,error_message text);
 create table ordini_righe(id uuid primary key,ordine_id uuid,codice_articolo text);
@@ -34,6 +35,7 @@ insert into ordini_documenti_mexal_righe (documento_mexal_id,posizione,codice_ar
 const permanentRefsMigration = await readFile(new URL('../supabase/migrations/20261023130000_permanent_order_invoice_links.sql', import.meta.url),'utf8');
 await db.exec(permanentRefsMigration.match(/create function public\.capture_workspace_order_references[\s\S]+?\$\$;/)[0]);
 await db.exec(await readFile(new URL('../supabase/migrations/20261215140000_workspace_ocx_partial_fulfillment.sql', import.meta.url),'utf8'));
+await db.exec(await readFile(new URL('../supabase/migrations/20261216081500_workspace_oci_lifecycle.sql', import.meta.url),'utf8'));
 const payload=(numero,module)=>({sigla:'OC',serie:1,numero,cod_modulo:module,cod_conto:'501.00001',data_documento:'20260103'});
 const row=(q)=>({posizione:1,codice_articolo:'IT0035',quantita:q});
 const commit=(time,residual)=>db.query('select workspace_apply_ocx_fulfillment($1,$2,$3,$4,null,null) as result',
@@ -55,7 +57,7 @@ console.log("Pass: exact residue only, replay, second fulfillment, stale read, a
 const {syncOrderDocuments}=await import("../server/mexal/sync-order-documents.js");
 function supabaseFixture() {
   const q=(table)=> {
-    assert.ok(["mexal_sync_runs","ordini_testate","ordini_documenti_mexal"].includes(table));
+    assert.ok(["mexal_sync_runs","ordini_testate","ordini_documenti_mexal","workspace_invoice_reference_index"].includes(table));
     const filters=[],values=[];
     let action="select",cols="*",body,one=false;
     const value=(v)=>{values.push(v && typeof v==="object"&&!Array.isArray(v)?JSON.stringify(v):v);return "$"+values.length;};
@@ -78,6 +80,8 @@ function supabaseFixture() {
       update(x){action="update";body=x;return this;},insert(x){action="insert";body=x;return this;},
       eq(k,v){filters.push(k+"="+value(v));return this;},neq(k,v){filters.push(k+"<>"+value(v));return this;},
       not(k,op,v){assert.equal(op,"is");assert.equal(v,null);filters.push(k+" is not null");return this;},
+      or(value){assert.equal(value,"stato_operativo.neq.EVASO,and(tipo_documento.eq.OCI,modulo.eq.ORDINIPR)");filters.push("(stato_operativo<>'EVASO' or (tipo_documento='OCI' and modulo='ORDINIPR'))");return this;},
+      limit(n){assert.equal(n,10);return this;},
       in(k,v){filters.push(k+" in ("+v.map(value).join(",")+")");return this;},
       single(){one=true;return run();},maybeSingle(){one=true;return run();},then(ok,err){return run().then(ok,err);},
     };
@@ -85,6 +89,13 @@ function supabaseFixture() {
   return {
     from:q,
     async rpc(name,input) {
+      if (name==="workspace_apply_oci_fulfillment") {
+        try {
+          const {rows}=await db.query("select workspace_apply_oci_fulfillment($1,$2,$3,$4,$5,$6,$7,$8) as result",
+            [input.p_source,input.p_expected_type,input.p_observed_at,input.p_payload===null?null:JSON.stringify(input.p_payload),JSON.stringify(input.p_lines),input.p_reason_code,input.p_reason_description,input.p_successor===null?null:JSON.stringify(input.p_successor)]);
+          return {data:rows[0].result,error:null};
+        }catch(error){return {error};}
+      }
       assert.equal(name,"workspace_apply_ocx_fulfillment");
       try {const {rows}=await db.query("select workspace_apply_ocx_fulfillment($1,$2,$3,$4,$5,$6,$7) as result",
         [input.p_source,input.p_observed_at,input.p_payload===null?null:JSON.stringify(input.p_payload),JSON.stringify(input.p_lines),input.p_reason_code,input.p_reason_description,input.p_missing]);
@@ -149,4 +160,43 @@ result=await syncOrderDocuments({supabase:supabaseFixture(),mexal,reconcileParti
 assert.equal(result.ocx_eliminati,0);
 assert.equal((await db.query("select count(*)::int as n from ordini_documenti_mexal where tipo_documento='OCM'")).rows[0].n,1);
 console.log("Pass: scoped dry-run has no writes, rejects other types, actual Workspace sync handler + isolated PostgreSQL, exact residue, no new OCM, timeout, double absence, OCX/rows physically deleted, original OCM and invoice preserved, no resend or duplicate.");
+const ociOrder='00000000-0000-0000-0000-000000000011';
+const ociSource='00000000-0000-0000-0000-000000000012';
+await db.exec(`insert into ordini_testate(id,codice_cliente,numero_ocx) values('${ociOrder}','501.00001','92');
+  insert into test_invoice values(2,'${ociOrder}');
+  insert into ordini_documenti_mexal(id,ordine_id,tipo_documento,modulo,sigla,serie,numero,anno,cod_modulo,aggiornato_il)
+  values('${ociSource}','${ociOrder}','OCX','ORDINIPR','OC',1,'92',2026,'X','2026-01-01');`);
+let closedOci=false, wrongRef=true, noHistory=false;
+const ociClient={
+  async getJson(uri) {
+    if(uri.includes("ordini-clienti")) {
+      if(closedOci) throw Object.assign(new Error('6001 - errore gestionale [Documento "OC1/92" non trovato]'),{status:404});
+      return orderPayload(92,7,"I");
+    }
+    assert.ok(uri.includes("movimenti-magazzino"));
+    return {sigla:"BC",serie:1,numero:100,cod_conto:"501.00001",data_documento:"20260922",
+      sigla_ordine:[[1,"OC"]],serie_ordine:[[1,1]],numero_ordine:[[1,wrongRef?93:92]],data_ordine:[[1,"20260103"]]};
+  },
+  async orderHistory() {return {storia_ordine:noHistory ? [] : [{sigla_documento:"BC",serie_documento:1,numero_documento:100,data_documento:"20260922"}]};},
+};
+const ociSync=(kind,dryRun,expected)=>syncOrderDocuments({supabase:supabaseFixture(),mexal:ociClient,reconcileOci:true,ocxBatch:{ids:[ociSource],kind,dryRun,expected}});
+assert.equal((await ociSync("OCX_TO_OCI",true)).outcomes[0].outcome,"would_convert");
+assert.equal((await ociSync("OCX_TO_OCI",false,"would_convert")).oci_riclassificati,1);
+assert.deepEqual((await db.query("select numero_ocx,numero_oci from ordini_testate where id=$1",[ociOrder])).rows,[{numero_ocx:null,numero_oci:"92"}]);
+assert.deepEqual((await db.query("select tipo_documento,cod_modulo from ordini_documenti_mexal where id=$1",[ociSource])).rows,[{tipo_documento:"OCI",cod_modulo:"I"}]);
+assert.deepEqual((await lines()).rows,[{numero:"92",quantita:"7"}]);
+closedOci=true;
+assert.equal((await ociSync("OCI",true)).outcomes[0].outcome,"unverified");
+assert.equal((await ociSync("OCI",false,"would_delete")).oci_eliminati,0);
+wrongRef=false; noHistory=true;
+assert.equal((await ociSync("OCI",true)).outcomes[0].outcome,"unverified");
+noHistory=false;
+assert.deepEqual((await ociSync("OCI",true)).outcomes[0].successor,{sigla:"BC",serie:1,numero:100,anno:2026,source:"mexal_native_history"});
+assert.equal((await ociSync("OCI",false,"would_delete")).oci_eliminati,1);
+assert.deepEqual((await lines()).rows,[]);
+assert.equal((await db.query("select count(*)::int as n from test_invoice where ordine_id=$1",[ociOrder])).rows[0].n,1);
+assert.equal((await db.query("select count(*)::int as n from workspace_order_mexal_references where ordine_id=$1 and numero='92'",[ociOrder])).rows[0].n,1);
+assert.deepEqual((await db.query("select numero_oci,oci_rimosso_mexal_il is not null as removed,oci_documento_successivo->>'sigla' as successor from ordini_testate where id=$1",[ociOrder])).rows,[{numero_oci:null,removed:true,successor:"BC"}]);
+assert.deepEqual((await db.query("select has_function_privilege('authenticated','workspace_apply_oci_fulfillment(uuid,text,timestamptz,jsonb,jsonb,text,text,jsonb)','execute') as member,has_function_privilege('service_role','workspace_apply_oci_fulfillment(uuid,text,timestamptz,jsonb,jsonb,text,text,jsonb)','execute') as service")).rows,[{member:false,service:true}]);
+console.log("Pass: OCX reclassified as OCI on same ID, no blind deletion, exact DDT link, retained parent/invoice and isolated permissions.");
 await db.close();

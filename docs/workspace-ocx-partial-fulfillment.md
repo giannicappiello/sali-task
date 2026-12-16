@@ -44,3 +44,15 @@ o il gateway Mexal di produzione e non eseguono scritture aziendali.
    scrittura `dryRun:false` che ripete le letture. Tenere disattivate separatamente la cancellazione (`MEXAL_OCX_DELETE_ENABLED`) e la sincronizzazione automatica (`MEXAL_OCX_SCHEDULED_SYNC_ENABLED`) finché le rispettive verifiche non passano. Registrare esiti e riprese
    senza usare lo strumento generico per il recupero una tantum. Misurare i
    tempi del ciclo automatico prima di considerare terminato il rilascio.
+
+## OCI Ordini PR
+Il pannello amministratore verifica la riclassificazione OCX → OCI su ID espliciti.
+Servono due letture coerenti del modulo Mexal I sullo stesso cliente e documento.
+L’operazione mantiene ID e riferimenti, aggiorna il numero sul padre e non emette ordini.
+Per OCI già classificati, la rimozione richiede assenza nativa esatta e un DDT o
+una fattura verificabili dello stesso cliente, con riferimento esatto di anno,
+serie e numero all’OCI. Il riferimento e l’identità del documento successivo
+rimangono in Workspace. Timeout, corrispondenze incomplete e documenti soltanto
+segnati mancanti non autorizzano la rimozione.
+MEXAL_OCI_LIFECYCLE_ENABLED abilita i lotti autenticati. Il worker corrente usa
+la stessa verifica OCI solo se anche MEXAL_OCI_SCHEDULED_SYNC_ENABLED è attiva.

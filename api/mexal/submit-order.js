@@ -143,8 +143,8 @@ export default async function handler(req, res) {
       return res.status(403).json({ error: "Il cliente può inviare soltanto i propri ordini OCT Private." });
     }
     const requestedModule = text(req.body?.moduleCode);
-    if (order.ocx_rimosso_mexal_il) {
-      return res.status(409).json({ error: "OCX non più presente in Mexal: non è possibile reinviare questo ordine.",
+    if (order.ocx_rimosso_mexal_il || order.oci_rimosso_mexal_il) {
+      return res.status(409).json({ error: "Documento residuo non più presente in Mexal: non è possibile reinviare questo ordine.",
         code: "MEXAL_OCX_REMOVED_OUTBOUND_FORBIDDEN" });
     }
     if (order?.origine === "mexal_oct") {

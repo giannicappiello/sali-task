@@ -31,6 +31,28 @@ export default function MexalOcxBatches() {
   const present = rows.filter(row => row.outcome === "would_refresh");
   const missing = rows.filter(row => row.outcome === "would_delete");
 
+  async function loadAll() {
+    if (mode) return;
+    setMode("load");
+    setRows([]);
+    setRuns([]);
+    setCompletedModes([]);
+    setStatus("");
+    try {
+      const { data, count, error } = await supabase.from("ordini_documenti_mexal")
+        .select("id", { count: "exact" })
+        .eq("tipo_documento", "OCX").eq("modulo", "ORDINIPR").not("numero", "is", null)
+        .order("id").limit(501);
+      if (error) throw error;
+      if (!data || count !== data.length || count > 500) throw new Error("Perimetro incompleto o superiore a 500 documenti. Usare lotti espliciti.");
+      setInput(data.map(row => row.id).join("\n"));
+      setStatus(`Caricati ${count} OCX visibili, nessuna modifica.`);
+    } catch (error) {
+      setInput("");
+      setStatus(error.message);
+    } finally { setMode(""); }
+  }
+
   async function preview() {
     if (!valid || mode) return;
     setMode("preview");
@@ -77,6 +99,7 @@ export default function MexalOcxBatches() {
     <label>UUID documenti OCX<textarea rows={3} value={input} disabled={Boolean(mode)} onChange={event => {
       setInput(event.target.value); setRows([]); setRuns([]); setCompletedModes([]); setStatus("");
     }} /></label>
+    <button type="button" className="secondary-action" disabled={Boolean(mode)} onClick={loadAll}>Carica tutti gli OCX</button>
     <button type="button" className="secondary-action" disabled={!valid || Boolean(mode)} onClick={preview}>Verifica lotto OCX senza modifiche</button>
     <p role="status">{status}</p>
     {rows.length > 0 && <>

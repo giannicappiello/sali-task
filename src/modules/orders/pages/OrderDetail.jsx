@@ -9,6 +9,7 @@ import { canEditOrderDraft } from "../services/orderEditPolicy.js";
 import {loadCustomerDirectory,customerDisplayName} from '../services/agentNames';
 import {invoicesForMexalDocument} from '../services/orderInvoiceReconciliation';
 import OrderStatus from "../components/OrderStatus";
+import MyPharmaOrderStatus from "../components/MyPharmaOrderStatus.jsx";
 import { useEffect, useState } from "react";
 import { ArrowLeft, Download, Edit3, OctagonX, RefreshCw, Send, Trash2 } from "lucide-react";
 import { Link, useNavigate, useParams } from "react-router-dom";
@@ -193,7 +194,7 @@ export default function OrderDetail() {
         console.error("Accodamento email conferma ordine non riuscito:", emailError);
       }
       if (moduleCode === "ph") {
-        setMessage("Ordine PH confermato senza invio a Mexal.");
+        setMessage("Ordine PH confermato.");
       } else {
         const result = await submitOrderToMexal(orderId, moduleCode);
         setMessage(result.skipped
@@ -264,6 +265,7 @@ export default function OrderDetail() {
         <div><span>Agente</span><strong>{agentName || "-"}</strong></div>
         <div><span>Pagamento</span><strong>{order.descrizione_pagamento || order.codice_pagamento || "-"}</strong></div>
         <div><span>Stato</span><OrderStatus order={order} basePath={basePath} /></div>
+        {moduleCode === "ph" && !isDraft && <MyPharmaOrderStatus key={orderId} orderId={orderId} />}
         {moduleCode !== "ph" && <div><span>Ultimo tentativo</span><strong>{order.ultimo_tentativo_sync ? displayDate(order.ultimo_tentativo_sync, true) : "-"}</strong></div>}
         {moduleCode !== "ph" && (privateOrder ? ["OCT"] : ["OCM", "OCX", "OCI"]).map((kind) => {
           const document = order.mexal_documents?.find((item) => item.tipo_documento === kind);

@@ -1,6 +1,8 @@
 import { createClient } from "@supabase/supabase-js";
+import { waitUntil } from "@vercel/functions";
 import process from "node:process";
 import { verifyUser } from "../../../server/mexal/sync-products.js";
+import { runMyPharmaOrderQueue } from "../../../server/orders/mypharma-order-sync.js";
 import {
   confirmationEmailAvailableAt,
   enqueueOrderConfirmationEmails,
@@ -43,6 +45,11 @@ export default async function handler(req, res) {
       || !(authorization.customerCodes || [authorization.customerCode]).some((code) => String(context.order?.codice_cliente || "").trim().toUpperCase() === String(code).trim().toUpperCase())
     )) {
       return res.status(403).json({ error: "Il cliente può gestire soltanto le notifiche dei propri ordini OCT Private." });
+    }
+    if (context.order?.modulo_ordini === "ph" && process.env.VERCEL_ENV === "production") {
+      waitUntil(runMyPharmaOrderQueue(supabase).catch((error) => {
+        console.error("MyPharma queue worker failed", error?.code || error?.name);
+      }));
     }
     const result = await enqueueOrderConfirmationEmails({
       supabase,

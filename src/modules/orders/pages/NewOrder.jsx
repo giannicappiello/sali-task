@@ -801,25 +801,22 @@ export default function NewOrder() {
           mexalMessage = ` Email non accodata: ${emailQueueError.message}.`;
         }
 
-        // Per PR e Private l'invio parte subito in produzione. PH resta interno
-        // al Workspace e non avvia mai una sincronizzazione Mexal.
-        const { data: moduleConfig, error: moduleConfigError } = await supabase.from("ordini_moduli_configurazione").select("invia_automaticamente_mexal").eq("modulo_ordini", moduleCode).maybeSingle();
-    _saveOutcome.failure(moduleConfigError);
-
-        if (moduleConfigError) throw moduleConfigError;
-        if (moduleCode === "ph") {
-          mexalMessage += " Ordine PH confermato senza invio a Mexal.";
-        } else if (moduleConfig?.invia_automaticamente_mexal !== false && window.location.hostname !== "localhost" && window.location.hostname !== "127.0.0.1") {
-          try {
-            const syncResult = await submitOrderToMexal(order.id, moduleCode);
-            mexalMessage += privateOrder
-              ? ` OCT: ${syncResult.numero_oct || "-"}.`
-              : ` OCM: ${syncResult.numero_ocm || "-"} · OCX: ${syncResult.numero_ocx || "-"} · OCI: ${syncResult.numero_oci || "-"}.`;
-          } catch (syncError) {
-            mexalMessage += ` Ordine salvato, ma invio Mexal non riuscito: ${syncError.message}`;
+        if (moduleCode !== "ph") {
+          const { data: moduleConfig, error: moduleConfigError } = await supabase.from("ordini_moduli_configurazione").select("invia_automaticamente_mexal").eq("modulo_ordini", moduleCode).maybeSingle();
+          _saveOutcome.failure(moduleConfigError);
+          if (moduleConfigError) throw moduleConfigError;
+          if (moduleConfig?.invia_automaticamente_mexal !== false && window.location.hostname !== "localhost" && window.location.hostname !== "127.0.0.1") {
+            try {
+              const syncResult = await submitOrderToMexal(order.id, moduleCode);
+              mexalMessage += privateOrder
+                ? ` OCT: ${syncResult.numero_oct || "-"}.`
+                : ` OCM: ${syncResult.numero_ocm || "-"} · OCX: ${syncResult.numero_ocx || "-"} · OCI: ${syncResult.numero_oci || "-"}.`;
+            } catch (syncError) {
+              mexalMessage += ` Ordine salvato, ma invio Mexal non riuscito: ${syncError.message}`;
+            }
+          } else {
+            mexalMessage += " In locale l'invio Mexal è disponibile dopo il deploy Vercel dalla pagina dettaglio.";
           }
-        } else {
-          mexalMessage += " In locale l'invio Mexal è disponibile dopo il deploy Vercel dalla pagina dettaglio.";
         }
       }
 

@@ -16,6 +16,7 @@ const defaults = {
   importo_minimo_porto_franco: 0,
   addebito_spedizione: 0,
   invia_automaticamente_mexal: false,
+  sincronizza_mypharma: false,
   serie_documento: "",
   invia_email_agente: false,
   invia_email_cliente: false,
@@ -175,7 +176,9 @@ function Panel({ code, title, series }) {
           </label>
           <p style={{ margin: 0 }}>L’addebito netto si aggiunge all’ordine solo se il netto merce dopo gli sconti è inferiore alla soglia. IVA e spedizione sono escluse dal confronto. Con soglia o addebito a zero non vengono aggiunte spese.</p>
         </fieldset>
-        <Toggle label="Invio automatico a Mexal" checked={config.invia_automaticamente_mexal} onChange={(value) => set("invia_automaticamente_mexal", value)} />
+        {code === "ph"
+          ? <Toggle label="Sincronizza con MYPharma" checked={config.sincronizza_mypharma} onChange={(value) => set("sincronizza_mypharma", value)} />
+          : <Toggle label="Invio automatico a Mexal" checked={config.invia_automaticamente_mexal} onChange={(value) => set("invia_automaticamente_mexal", value)} />}
         <label><strong>{isPrivate ? "Serie OCT" : "Serie documenti"}</strong><select value={config.serie_documento} onChange={(event) => set("serie_documento", event.target.value)} style={{ display: "block", width: "100%", minHeight: 40, marginTop: 6 }}><option value="">{isPrivate ? "Seleziona la serie OCT (obbligatoria)" : "Usa la configurazione Mexal predefinita"}</option>{availableSeries.map((item) => <option key={item.source_key} value={item.serie}>{item.sigla_documento || item.tipo_documento} · Serie {item.serie} · {item.descrizione}</option>)}</select></label>
         <fieldset style={{ border: 0, padding: 0, margin: 0, display: "grid", gap: 10 }}><legend><strong>Configurazione email</strong></legend><Toggle label="Email agente" checked={config.invia_email_agente} onChange={(value) => set("invia_email_agente", value)} /><Toggle label="Email cliente" checked={config.invia_email_cliente} onChange={(value) => set("invia_email_cliente", value)} /><Toggle label="Responsabile collegato" checked={config.invia_email_responsabile} onChange={(value) => set("invia_email_responsabile", value)} /></fieldset>
         <label>Backoffice 1<input type="email" value={config.backoffice_1_email || ""} onChange={(event) => set("backoffice_1_email", event.target.value)} style={{ display: "block", width: "100%", minHeight: 40, marginTop: 5 }} /></label>

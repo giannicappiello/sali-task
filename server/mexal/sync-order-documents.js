@@ -91,7 +91,10 @@ export function parseOcxBatch(input) {
     || input.ids.some((id) => typeof id !== "string" || !UUID.test(id)) || typeof input.dryRun !== "boolean") {
     throw Object.assign(new Error("Indicare da 1 a 10 UUID OCX e dryRun true o false."), { status: 400 });
   }
-  return { ids: [...new Set(input.ids.map((id) => id.toLowerCase()))], dryRun: input.dryRun };
+  if (input.expected != null && !["would_refresh", "would_delete"].includes(input.expected)) {
+    throw Object.assign(new Error("Esito atteso del lotto OCX non valido."), { status: 400 });
+  }
+  return { ids: [...new Set(input.ids.map((id) => id.toLowerCase()))], dryRun: input.dryRun, ...(input.expected ? { expected: input.expected } : {}) };
 }
 
 async function evidenceForOcx(supabase, document, clientForYear) {
@@ -147,6 +150,11 @@ export async function syncOrderDocuments({ supabase, mexal, clientForYear = () =
       if (reconcileOcx) {
         const evidence = await evidenceForOcx(supabase, document, clientForYear);
         if (await runStatus(supabase, run.id) !== "running") { cancelled = true; break; }
+        if (batch?.expected && batch.expected !== (evidence.missing ? "would_delete" : "would_refresh")) {
+          failed += 1;
+          errors.push({ id: document.id, message: "Esito Mexal cambiato dopo la verifica: ripetere l’anteprima." });
+          continue;
+        }
         if (evidence.missing && !allowOcxDeletion) {
           failed += 1;
           errors.push({ id: document.id, message: "Assenza verificata. Eliminazione OCX non abilitata." });

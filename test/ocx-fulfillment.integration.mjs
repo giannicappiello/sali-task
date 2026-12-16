@@ -124,6 +124,10 @@ assert.equal(result.failed,1);
 assert.equal((await db.query("select count(*)::int as n from ordini_documenti_mexal where numero='91'")).rows[0].n,1);
 await db.exec("update ordini_documenti_mexal set stato_operativo='EVASO' where tipo_documento='OCM'");
 mode="gone";
+const changed = await syncOrderDocuments({supabase:supabaseFixture(),mexal,reconcilePartialOcx:true,allowOcxDeletion:true,origin:"isolated-fixture",ocxBatch:{ids:[source],dryRun:false,expected:"would_refresh"}});
+assert.equal(changed.failed,1);
+assert.equal(changed.ocx_eliminati,0);
+assert.deepEqual((await lines()).rows.map(r=>[r.numero,r.quantita]),[["91","1"]]);
 reads=0;
 result=await syncOrderDocuments({supabase:supabaseFixture(),mexal,reconcilePartialOcx:true,origin:"isolated-fixture",ocxBatch:{ids:[source,parentChild],dryRun:false}});
 assert.equal(result.failed,1);
@@ -146,4 +150,3 @@ assert.equal(result.ocx_eliminati,0);
 assert.equal((await db.query("select count(*)::int as n from ordini_documenti_mexal where tipo_documento='OCM'")).rows[0].n,1);
 console.log("Pass: scoped dry-run has no writes, rejects other types, actual Workspace sync handler + isolated PostgreSQL, exact residue, no new OCM, timeout, double absence, OCX/rows physically deleted, original OCM and invoice preserved, no resend or duplicate.");
 await db.close();
-

@@ -20,7 +20,7 @@ export function buildRefundCox(refund,{customer,articles,mappings,dispositions=n
     assert(Number.isSafeInteger(quantity) && quantity>0,'Quantità rimborsata non disponibile.');
     assert(gross>0 && net>=0 && tax>=0 && net+tax===gross,'Importi rimborso non riconciliati.');
     const disposition=dispositions.get(item.line_id);
-    const realQuantity=disposition?.confirmed===true?Number(disposition.sellableQuantity || 0):0;
+    const realQuantity=item.adjustment_kind==='commercial_goodwill'?0:disposition?.confirmed===true?Number(disposition.sellableQuantity || 0):0;
     assert(Number.isSafeInteger(realQuantity) && realQuantity>=0 && realQuantity<=quantity,'Quantità vendibile del reso non verificata.');
     const matches=mappings.filter(m=>m.external_sku===item.sku && m.marketplace===refund.marketplace && m.status==='matched');
     assert(!realQuantity || (matches.length===1 && /^IT/i.test(matches[0].codice_mexal)),'Articolo del reso vendibile non associato in modo univoco.');
@@ -29,6 +29,7 @@ export function buildRefundCox(refund,{customer,articles,mappings,dispositions=n
       assert(article && text(article.codice)===code,'Articolo Mexal del reso non verificato: '+code);
       const vat=refund.vat_code==='N41'?'N41':text(article.alq_iva);
       assert(vat,'Codice IVA del reso non disponibile.');
+      if(item.adjustment_kind==='commercial_goodwill')assert(/^\d+(?:[,.]\d+)?$/.test(vat)&&Number(vat.replace(',','.'))===Number(item.vat_code),'IVA articolo contabile diversa dalla rettifica goodwill verificata.');
       return {code,quantity:-n,price:Number((gross/100/quantity).toFixed(4)),vat,gross:gross*n/quantity,net:net*n/quantity,tax:tax*n/quantity};
     });
   });

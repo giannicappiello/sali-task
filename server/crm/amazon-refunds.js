@@ -1,4 +1,5 @@
 import {financialTransactions,fbaReturnReport} from './amazon-returns-source.js';
+import {verifyCommercialGoodwill} from './amazon-goodwill.js';
 import {normalizeRefundTransaction,normalizePhysicalReturns,refundDispositions,italianRefundStart} from './amazon-refund-model.js';
 import {buildRefundCox,verifyRefundCox,verifyRefundTotals,refundMarker,refundPlanFingerprint,refundUpdatePayload} from './amazon-refund-document.js';
 import {prepareReturnLots} from './amazon-fifo.js';
@@ -27,7 +28,7 @@ async function findRefundDocument(mexal,refund,legacy=false){
  assert(rows.length<=1,'Più COX riportano lo stesso identificativo rimborso.');return rows[0];
 }
 
-async function prepareRefund(db,connection,refund,mexal,secrets,fetchFinance){
+export async function prepareRefund(db,connection,refund,mexal,secrets,fetchFinance){
  assert(!refund.parse_error && !refund.source_conflict && refund.gross>0,refund.parse_error || 'Dati finanziari del rimborso da riconciliare.');
  const customer=await mexal.getJson('/clienti/'+AMAZON_CUSTOMER_CODE);
  const skus=[...new Set(refund.items.map(item=>item.sku))];
@@ -35,13 +36,13 @@ async function prepareRefund(db,connection,refund,mexal,secrets,fetchFinance){
  let events=await checked(db.from('crm_amazon_refunds').select('event_key,posted_at,items').eq('connection_id',connection.id).eq('amazon_order_id',refund.amazon_order_id).order('posted_at').order('event_key').limit(1001));
  const physical=await checked(db.from('crm_amazon_physical_returns').select('sku,quantity,disposition,status').eq('connection_id',connection.id).eq('amazon_order_id',refund.amazon_order_id).limit(1001));
  assert(events.length<=1000 && physical.length<=1000 && mappings.length<=1000,'Dettagli reso troppo estesi: nessuna pagina troncata.');
- if(physical.some(row=>row.disposition==='SELLABLE' && row.status==='Unit returned to inventory')){
+ if(refund.items.some(item=>item.adjustment_kind!=='commercial_goodwill') && physical.some(row=>row.disposition==='SELLABLE' && row.status==='Unit returned to inventory')){
   // A refund before the configured export cutoff may already own a physical
   // unit. Read this order's history for allocation only, never export it.
   const history=new Map(),seen=new Set();let next;
   do{
    const page=await fetchFinance(connection,secrets,{orderId:refund.amazon_order_id,nextToken:next});
-   for(const row of page.transactions){const normalized=normalizeRefundTransaction(row,'1900-01-01');if(normalized){assert(!normalized.parse_error,'Storia rimborsi non verificabile per il rientro merce: '+normalized.parse_error);history.set(normalized.event_key,normalized);}}
+   for(const row of page.transactions){const normalized=normalizeRefundTransaction(row,'1900-01-01',connection.configurazione?.amazon_goodwill_refunds);if(normalized){assert(!normalized.parse_error,'Storia rimborsi non verificabile per il rientro merce: '+normalized.parse_error);history.set(normalized.event_key,normalized);}}
    next=page.nextToken;assert(!next || !seen.has(next),'Cursore storia rimborsi ripetuto.');seen.add(next);assert(seen.size<=10,'Storia rimborsi troppo estesa.');
   }while(next);
   for(const event of events)history.set(event.event_key,event);
@@ -56,6 +57,11 @@ async function prepareRefund(db,connection,refund,mexal,secrets,fetchFinance){
  for(const code of codes)articles.set(code,await mexal.getJson('/articoli/'+encodeURIComponent(code)));
  const orders=await checked(db.from('crm_external_orders').select('id,raw_summary').eq('connection_id',connection.id).eq('external_id',refund.amazon_order_id).limit(2));
  assert(orders.length===1,'Ordine originale del rimborso non importato o non univoco.');
+ if(refund.items.some(item=>item.adjustment_kind==='commercial_goodwill')){
+  const lines=await checked(db.from('crm_external_order_lines').select('external_line_id,external_sku,line_revenue').eq('order_id',orders[0].id).limit(1001));
+  assert(lines.length<=1000,'Righe ordine goodwill troppo estese.');
+  verifyCommercialGoodwill(refund,orders[0],lines,connection.configurazione?.amazon_goodwill_refunds);
+ }
  const classification=orders[0].raw_summary?.tax_collection;
  if(classification)assert(classification.model==='MARKETPLACE_FACILITATOR' && classification.vat_code==='N41','Regime fiscale rimborso non configurato.');
  const documentRefund={...refund,event_id:refund.event_key};
@@ -65,7 +71,7 @@ async function prepareRefund(db,connection,refund,mexal,secrets,fetchFinance){
  }
  const payload=buildRefundCox(documentRefund,{customer,articles,mappings,dispositions});
  const fingerprint=refundPlanFingerprint(payload);
- const summary={items:refund.items.map(item=>({line_id:item.line_id,sku:item.sku,quantity:item.quantity,sellableQuantity:dispositions.get(item.line_id)?.sellableQuantity || 0,physicalStatus:physical.some(row=>row.sku===item.sku && row.disposition!=='SELLABLE')?'NOT_SELLABLE':'UNCONFIRMED'})),...(classification?{vatCode:'N41',amazonCollectedTax:refund.tax}:{})};
+ const summary={items:refund.items.map(item=>({line_id:item.line_id,sku:item.sku,quantity:item.quantity,sellableQuantity:dispositions.get(item.line_id)?.sellableQuantity || 0,physicalStatus:item.adjustment_kind==='commercial_goodwill'?'NO_PHYSICAL_RETURN':physical.some(row=>row.sku===item.sku && row.disposition!=='SELLABLE')?'NOT_SELLABLE':'UNCONFIRMED'})),...(classification?{vatCode:'N41',amazonCollectedTax:refund.tax}:{})};
  return {payload,fingerprint,summary,documentRefund,articles};
 }
 
@@ -189,7 +195,7 @@ export async function synchronizeAmazonRefunds({db,connection,secrets,clientForY
    throw error;
   }
   const markets=new Set(connection.marketplace_ids || []);
-  const rows=page.transactions.filter(row=>!row.marketplaceId || !markets.size || markets.has(row.marketplaceId)).map(row=>normalizeRefundTransaction(row,connection.amazon_refunds_from)).filter(Boolean);
+  const rows=page.transactions.filter(row=>!row.marketplaceId || !markets.size || markets.has(row.marketplaceId)).map(row=>normalizeRefundTransaction(row,connection.amazon_refunds_from,connection.configurazione?.amazon_goodwill_refunds)).filter(Boolean);
   const next={...state,token:page.nextToken || null,financeNextRequestAt:new Date(now.getTime()+Math.max(0,delay || 0)+FINANCE_REQUEST_INTERVAL_MS).toISOString()};
   delete next.lastError;delete next.retryAt;delete next.rateLimited;
   if(!page.nextToken){

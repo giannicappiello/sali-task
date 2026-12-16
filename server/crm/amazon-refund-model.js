@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import {amazonOrderDate} from './amazon-cox.js';
+import {commercialGoodwillItem} from './amazon-goodwill.js';
 
 export const refundHash=value=>crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const fail=message=>{throw new Error(message);};
@@ -14,7 +15,7 @@ const identifier=(rows,name,key='relatedIdentifier')=>{
 
 // Persist the refund's own identity. Its order ID is shared with the sale and
 // cannot identify a financial event or distinguish multiple partial refunds.
-export function normalizeRefundTransaction(row,fromDate){
+export function normalizeRefundTransaction(row,fromDate,goodwillRules={}){
  if(row.transactionType!=='Refund')return null;
  const order=identifier(row.relatedIdentifiers,'ORDER_ID'),refundId=identifier(row.relatedIdentifiers,'REFUND_ID');
  if(!/^\d{3}-\d{7}-\d{7}$/.test(order || '') || !row.transactionId || !row.postedDate)fail('Rimborso Amazon senza identità o data verificabile.');
@@ -41,6 +42,9 @@ export function normalizeRefundTransaction(row,fromDate){
    const lineId=identifier(item.relatedIdentifiers,'ORDER_ADJUSTMENT_ITEM_ID','itemRelatedIdentifier');
    if(!product.sku || !lineId || usedIds.has(lineId) || !Number.isSafeInteger(quantity) || quantity<=0)fail('SKU, identificativo o quantità del rimborso non disponibili.');
    usedIds.add(lineId);
+   if(item.breakdowns?.some(b=>b.breakdownType==='Other'&&b.breakdowns?.some(child=>child.breakdownType==='GoodwillPrincipal'))){
+    return commercialGoodwillItem(item,product,lineId,order,eventKey,goodwillRules);
+   }
    let net=0,tax=0,hasPrincipal=false,hasTax=false;
    for(const b of item.breakdowns || []){
     if(b.breakdownType==='Tax'){tax+=cents(b.breakdownAmount);hasTax=true;}
@@ -78,6 +82,10 @@ export function refundDispositions(refund,events,returns){
  const used=new Map(),result=new Map();
  const sorted=[...events].sort((a,b)=>a.posted_at.localeCompare(b.posted_at)||a.event_key.localeCompare(b.event_key));
  for(const event of sorted)for(const item of event.items || []){
+  if(item.adjustment_kind==='commercial_goodwill'){
+   if(event.event_key===refund.event_key)result.set(item.line_id,{sellableQuantity:0,confirmed:false,disposition:'NO_PHYSICAL_RETURN'});
+   continue;
+  }
   const offset=used.get(item.sku)||0,quantity=Math.max(0,Math.min(item.quantity,(capacity.get(item.sku)||0)-offset));
   used.set(item.sku,offset+item.quantity);
   if(event.event_key===refund.event_key)result.set(item.line_id,{sellableQuantity:quantity,confirmed:quantity>0,disposition:quantity>0?'SELLABLE':'UNCONFIRMED_OR_UNSELLABLE'});

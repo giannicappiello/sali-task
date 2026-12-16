@@ -8,6 +8,12 @@ const order='405-5097949-2429931';
 const money=currencyAmount=>({currencyAmount,currencyCode:'EUR'});
 const transaction=()=>({transactionId:'transaction-1',transactionType:'Refund',transactionStatus:'DEFERRED',postedDate:'2026-10-26T05:13:33Z',marketplaceId:'APJ6JRA9NG5V4',totalAmount:money(-12.47),relatedIdentifiers:[{relatedIdentifierName:'ORDER_ID',relatedIdentifierValue:order},{relatedIdentifierName:'REFUND_ID',relatedIdentifierValue:'refund-1'}],breakdowns:[{breakdownType:'Refunded Sales',breakdownAmount:money(-14.7)},{breakdownType:'Refunded Expenses',breakdownAmount:money(2.23)}],items:[{totalAmount:money(-12.47),relatedIdentifiers:[{itemRelatedIdentifierName:'ORDER_ADJUSTMENT_ITEM_ID',itemRelatedIdentifierValue:'line-1'}],contexts:[{contextType:'ProductContext',sku:'IT0058 - FBA',quantityShipped:1}],breakdowns:[{breakdownType:'ProductCharges',breakdownAmount:money(-12.05)},{breakdownType:'Tax',breakdownAmount:money(-2.65)},{breakdownType:'AmazonFees',breakdownAmount:money(2.15)},{breakdownType:'DigitalServicesFee',breakdownAmount:money(0.08)}]}]});
 const normalized=()=>({...normalizeRefundTransaction(transaction(),'2026-10-22'),id:'refund-row',connection_id:'connection',export_status:'pending'});
+const goodwillTransaction=()=>{
+ const row=transaction();row.breakdowns=[{breakdownType:'Refunded Sales',breakdownAmount:money(-6)},{breakdownType:'Refunded Expenses',breakdownAmount:money(0)}];row.totalAmount=money(-6);
+ row.items[0].totalAmount=money(-6);row.items[0].breakdowns=[{breakdownType:'Other',breakdownAmount:money(-6),breakdowns:[{breakdownType:'GoodwillPrincipal',breakdownAmount:money(-6),breakdowns:[]}]}];return row;
+};
+const goodwillRule=()=>({kind:'commercial_discount',no_physical_return:true,approval_reference:'operator-confirmation',amazon_order_id:order,line_id:'line-1',sku:'IT0058 - FBA',gross_cents:600,original_gross_cents:1470,original_net_cents:1205,vat_rate:22,vat_code:'22'});
+const goodwillRules=()=>({[normalized().event_key]:goodwillRule()});
 const customer={codice:'501.02156',ragione_sociale:'CLIENTE AMAZON',cod_pagamento:4};
 const mappings=[{external_sku:'IT0058 - FBA',codice_mexal:'IT0058',marketplace:'APJ6JRA9NG5V4',status:'matched'}];
 const articles=new Map([['RESOAMAZON',{codice:'RESOAMAZON',alq_iva:'22',cod_tp_lotto:''}],['IT0058',{codice:'IT0058',alq_iva:'22',cod_tp_lotto:'aj',gest_rich_lotto:'S'}]]);
@@ -33,6 +39,32 @@ test('refund cutoff follows Italian midnight, and physical duplicates never rest
  const physical={'order-id':order,sku:'IT0058 - FBA',quantity:'1','return-date':'2026-10-27T10:00:00Z','detailed-disposition':'SELLABLE',status:'Unit returned to inventory','license-plate-number':'LPN-1'};
  assert.equal(normalizePhysicalReturns([physical,physical]).length,1);
  assert.throws(()=>normalizePhysicalReturns([physical,{...physical,'detailed-disposition':'DAMAGED'}]),/ambiguo/);
+});
+
+test('goodwill requires an event-specific commercial classification and exact balanced components',()=>{
+ const row=goodwillTransaction();
+ assert.match(normalizeRefundTransaction(row,'2026-10-22').parse_error,/confermare/);
+ const parsed=normalizeRefundTransaction(row,'2026-10-22',goodwillRules());
+ assert.equal(parsed.parse_error,null);assert.equal(parsed.gross,6);assert.equal(parsed.net,4.92);assert.equal(parsed.tax,1.08);assert.equal(parsed.items[0].adjustment_kind,'commercial_goodwill');
+ const altered=structuredClone(row);altered.items[0].breakdowns[0].breakdowns[0].breakdownAmount=money(-7);
+ assert.match(normalizeRefundTransaction(altered,'2026-10-22',goodwillRules()).parse_error,/Importo/);
+ const unknown=structuredClone(row);unknown.items[0].breakdowns[0].breakdowns[0].breakdownType='UnknownConcession';
+ assert.match(normalizeRefundTransaction(unknown,'2026-10-22',goodwillRules()).parse_error,/non riconosciuta/);
+ const mixed=structuredClone(row);mixed.items[0].breakdowns.push({breakdownType:'Tax',breakdownAmount:money(0)});
+ assert.match(normalizeRefundTransaction(mixed,'2026-10-22',goodwillRules()).parse_error,/altre componenti/);
+ const wrongVat=goodwillRules();wrongVat[parsed.event_key].original_net_cents=1100;
+ assert.match(normalizeRefundTransaction(row,'2026-10-22',wrongVat).parse_error,/IVA diversa/);
+});
+
+test('commercial goodwill never restocks or consumes a later physical return',()=>{
+ const refund=normalizeRefundTransaction(goodwillTransaction(),'2026-10-22',goodwillRules());
+ const later={...normalized(),event_key:'later',posted_at:'2026-10-27T10:00:00Z'};
+ const physical=[{sku:'IT0058 - FBA',quantity:1,disposition:'SELLABLE',status:'Unit returned to inventory'}];
+ const disposition=refundDispositions(refund,[refund,later],physical);
+ assert.equal(disposition.get('line-1').sellableQuantity,0);
+ assert.equal(refundDispositions(later,[refund,later],physical).get('line-1').sellableQuantity,1);
+ const payload=buildRefundCox({...refund,event_id:refund.event_key},{customer,articles,mappings,dispositions:new Map([['line-1',{confirmed:true,sellableQuantity:1}]])});
+ assert.deepEqual(payload.codice_articolo,[[1,'RESOAMAZON']]);assert.deepEqual(payload.id_lotto,[]);
 });
 
 test('confirmed units are allocated only once, including refunds before the export cutoff',()=>{
@@ -103,6 +135,20 @@ test('repeated sync never duplicates a refund; late sellable confirmation modifi
  assert.equal(f.calls.filter(c=>c.method==='POST').length,1);assert.equal(f.calls.filter(c=>c.method==='PUT').length,1);
  assert.deepEqual(f.getDocument().codice_articolo,[[1,'IT0058']]);assert.deepEqual(f.getDocument().qta_lotto,[[1,-1]]);assert.deepEqual(f.calls.find(c=>c.method==='PUT').payload.id_rif_testata,[[1,1]]);
  assert.equal(f.getDocument().data_documento,'20261026');
+});
+
+test('classified goodwill exports once, verifies the original sale, and keeps zero physical stock',async()=>{
+ const f=fixture(),parsed=normalizeRefundTransaction(goodwillTransaction(),'2026-10-22',goodwillRules());Object.assign(f.refund,parsed);
+ f.args.connection.configurazione={amazon_goodwill_refunds:goodwillRules()};
+ f.args.fetchFinance=async()=>({transactions:[goodwillTransaction()],nextToken:null});
+ f.tables.crm_external_orders[0].raw_summary={net_line_amounts:[{external_line_id:'line-1',net_amount:12.05}]};
+ f.tables.crm_external_order_lines=[{order_id:'original-order',external_line_id:'line-1',external_sku:'IT0058 - FBA',line_revenue:14.7}];
+ const result=await exportRefund(f.args);assert.equal(result.status,'emitted',result.error);assert.deepEqual(f.getDocument().codice_articolo,[[1,'RESOAMAZON']]);assert.equal(f.getDocument().tot_documento[0][1],-6);
+ assert.equal((await exportRefund(f.args)).status,'unchanged');
+ f.tables.crm_amazon_physical_returns.push({connection_id:'connection',amazon_order_id:order,sku:'IT0058 - FBA',quantity:1,disposition:'SELLABLE',status:'Unit returned to inventory'});
+ assert.equal((await exportRefund(f.args)).status,'unchanged');assert.equal(f.calls.filter(c=>c.method==='POST').length,1);assert.deepEqual(f.getDocument().id_lotto,[]);
+ f.tables.crm_external_order_lines[0].line_revenue=10;
+ const changed=await exportRefund(f.args);assert.equal(changed.status,'blocked');assert.match(changed.error,/Lordo originale/);assert.equal(f.calls.filter(c=>c.method==='POST').length,1);
 });
 
 test('transport uncertainty is reconciled with the frozen plan and no second document POST',async()=>{

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
-const migration=await readFile('supabase/migrations/20261217143432_chat_message_forwarding.sql','utf8');
+const migration=await readFile('supabase/migrations/20261217144152_chat_message_forwarding.sql','utf8');
 test('forwarding checks source and recipient permissions, snapshots files, and commits exactly once', {skip:!process.env.PGLITE_MODULE}, async()=>{
   const {PGlite}=await import(process.env.PGLITE_MODULE), db=new PGlite();
   const id=n=>`00000000-0000-0000-0000-${String(n).padStart(12,'0')}`;

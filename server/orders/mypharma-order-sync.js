@@ -54,7 +54,8 @@ export function formatMyPharmaUserAgent({ nome, cognome }) {
 
 async function loadMyPharmaUserAgent(db, agentCode) {
   const code = String(agentCode || "").trim();
-  if (!code || code === directCustomerAgentCode) return null;
+  if (code === directCustomerAgentCode) return "progre";
+  if (!code) return null;
   const { data: agent, error } = await db.from("mexal_agenti").select("id,nome,cognome").eq("codice", code).maybeSingle();
   if (error || !agent) throw new Error("Anagrafica agente Workspace non disponibile per l’invio MyPharma.");
   const officialName = formatMyPharmaUserAgent(agent);

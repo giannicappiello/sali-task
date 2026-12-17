@@ -48,7 +48,7 @@ test("requires a unique matching delivery address", () => {
   assert.throws(() => resolveMyPharmaAddress(order, [address, { ...address, address_id: 33 }]), /univoca/);
 });
 
-function fakeQueue() {
+function fakeQueue(agentCode = order.codice_agente_mexal) {
   let status = "in_attesa";
   const updates = [];
   const db = {
@@ -74,7 +74,9 @@ function fakeQueue() {
       if (table === "utenti") {
         return { select: () => ({ eq: () => ({ not: async () => ({ data: [{ nome: "Francesco", cognome: "De Angelis" }] }) }) }) };
       }
-      const read = table === "ordini_testate" ? { data: order } : { data: lines };
+      const read = table === "ordini_testate"
+        ? { data: { ...order, codice_agente_mexal: agentCode } }
+        : { data: lines };
       return {
         select() {
           return {
@@ -89,13 +91,14 @@ function fakeQueue() {
   return { db, updates };
 }
 
-for (const [result, status] of [
+for (const [result, status, agentCode, expectedUserAgent = "fdeangelis"] of [
   [{ status: "OK", order_id: "2026.8000" }, "inviato"],
+  [{ status: "OK", order_id: "2026.8001" }, "inviato", "602.00003", "progre"],
   [{ status: "error", error: "Errore inserimento ordine: SQL statement" }, "da_verificare"],
   [new Error("timeout after dispatch"), "da_verificare"],
 ]) {
-  test(`persists ${status} and never dispatches the same job twice (${result.status || "timeout"})`, async () => {
-    const { db, updates } = fakeQueue();
+  test(`persists ${status} and never dispatches the same job twice (${result.status || "timeout"}, ${expectedUserAgent})`, async () => {
+    const { db, updates } = fakeQueue(agentCode);
     const calls = [];
     const env = { MYPHARMA_USERNAME: "test", MYPHARMA_PASSWORD: "test-password" };
     const fetchImpl = async (url, options) => {
@@ -109,7 +112,7 @@ for (const [result, status] of [
       assert.equal(body.id_client, 22);
       assert.equal(body.id_address, 32);
       assert.equal(body.order_number, "123/2026");
-      assert.equal(body.user_agent, "fdeangelis");
+      assert.equal(body.user_agent, expectedUserAgent);
       assert.equal(Object.hasOwn(body, "agent_name"), false);
       assert.equal(body.prodotti[0].product_code, "0123456789012");
       assert.equal(Object.hasOwn(body.prodotti[0], "ean_code"), false);

@@ -12,8 +12,8 @@ const columns=[
  {key:'net_amount',remoteFormat:'money',label:'Importo netto',value:r=>formatMoney(r.net_amount)+(Number(r.unknown_amounts)?' (parziale)':''),sortValue:r=>Number(r.net_amount)},
  {key:'customers',remoteFormat:'number',label:'Clienti che hanno acquistato',value:r=>r.customers,sortValue:r=>Number(r.customers)}
 ];
-export default function CrmProductAgents({parameters={},code,rows,customer}) {
+export default function CrmProductAgents({parameters={},code,rows,customer,remoteSource=null}) {
  const local=useMemo(()=>rows?productAgents(rows,customer).map(r=>({...r,net_amount:r.amount,unknown_amounts:r.unknownAmount?1:0})):null,[rows,customer]);
  if(local)return <CrmDetailTable rows={local} columns={columns}/>;
- return <CrmRemoteDetailTable source={parameters.p_order_module?'crm_b2b_order_product_agents':'crm_dashboard_product_agents'} parameters={{...parameters,p_product:code}} columns={columns}/>;
+ return <CrmRemoteDetailTable source={remoteSource||(parameters.p_order_module?'crm_b2b_order_product_agents':'crm_dashboard_product_agents')} parameters={{...parameters,...(code!==undefined?{p_product:code}:{})}} columns={columns}/>;
 }

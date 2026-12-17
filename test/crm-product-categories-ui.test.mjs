@@ -11,14 +11,18 @@ for(const name of ['window','document','navigator','HTMLElement','HTMLInputEleme
 globalThis.IS_REACT_ACT_ENVIRONMENT=true;
 const{default:React,act}=await import('react');
 const{createRoot}=await import('react-dom/client');
+const{MemoryRouter}=await import('react-router-dom');
 const fixture={calls:[],allowed:true};globalThis.__CRM_CATEGORY_FIXTURE__=fixture;
 fixture.respond=(name,args)=>{
  fixture.calls.push({name,args});
  if(name.endsWith('product_summary'))return{data:{ordered:2,purchased:1,reserved:0},error:null};
  if(name==='crm_kpi_detail_page'){
-  const rows=args.p_source==='crm_product_category_groups'?[{product_category:'Viso',products:2,quantity:12,net_amount:120,unknown_amounts:0}]
+  const rows=args.p_source==='crm_product_category_groups'?[{product_category:'Viso',products:2,quantity:12,net_amount:120,unknown_amounts:0,documents:3,customers:2,agents:2}]
    :args.p_source==='crm_product_category_products'?[{code:'IT1',description:'Crema',quantity:12,documents:1,customers:1,agents:1,net_amount:120,unknown_amounts:0}]
-   :args.p_source.endsWith('product_agents')?[{agent_name:'Agente Test',quantity:12,net_amount:120,customers:1}]:[];
+   :args.p_source.endsWith('_agents')?[{agent_name:'Agente Test',quantity:12,net_amount:120,customers:1}]
+   :args.p_source==='crm_product_category_lines'?(args.p_transform==='product_customers'?[{customer_code:'C1',customer_name:'Cliente Test',quantity:12,net_amount:120,documents:2}]
+     :args.p_transform==='product_documents'?[{document_id:'D1',document_number:'FT 1/1',customer_code:'C1',customer_name:'Cliente Test',document_date:'2026-10-10',quantity:12,net_amount:120,document_status:'fatturato'}]
+     :[{product_code:'IT1',description:'Crema',quantity:12,net_amount:120}]):[];
   return{data:{rows,total:rows.length,available:rows.length,sums:{}},error:null};
  }
  return{data:{},error:null};
@@ -51,7 +55,7 @@ for(const scope of [{label:'B2B'},{label:'PH',orderModule:'ph'},{label:'PR',orde
  test(`${scope.label}: category cards open paginated details and lazily retain all filters`,async()=>{
   fixture.calls=[];fixture.allowed=true;const host=document.createElement('div');document.body.append(host);const root=createRoot(host);
   try{
-   await act(async()=>root.render(React.createElement(Dashboard,{...scope,data:{crm_status:{total:3,active:3}},firstOrderSuggestions:empty,scopeCodes:empty,agentCustomers:empty,loading:false,period,retry(){},agent:'602.00073',onAgentChange(){}})));
+   await act(async()=>root.render(React.createElement(MemoryRouter,null,React.createElement(Dashboard,{...scope,data:{crm_status:{total:3,active:3}},firstOrderSuggestions:empty,scopeCodes:empty,agentCustomers:empty,loading:false,period,retry(){},agent:'602.00073',onAgentChange(){}}))));
    await act(delay);
    const cards=[...host.querySelectorAll('.b2b-kpi-open')];
    const inactiveIndex=cards.findIndex(c=>c.textContent.includes('Clienti senza attività nel periodo'));
@@ -70,6 +74,22 @@ for(const scope of [{label:'B2B'},{label:'PH',orderModule:'ph'},{label:'PR',orde
    const detail=fixture.calls.find(c=>c.args?.p_source?.endsWith('product_agents'));
    assert.ok(detail);assert.equal(detail.args.p_parameters.p_product,'IT1');assert.equal('p_product_category'in detail.args.p_parameters,false);
    assert.equal(detail.args.p_parameters.p_order_module,scope.orderModule);
+   for(const label of ['Documenti','Clienti','Agenti'])assert.ok([...host.querySelectorAll('thead th button')].some(button=>button.textContent===label));
+   await click(host.querySelector('[aria-label="Viso: 3 documenti. Apri dettaglio"]'));
+   assert.ok(fixture.calls.some(c=>c.args?.p_source==='crm_product_category_lines'&&c.args.p_transform==='product_documents'&&c.args.p_parameters.p_product_category==='Viso'));
+   await click(host.querySelector('[aria-label="Viso: 2 clienti. Apri dettaglio"]'));
+   assert.ok(fixture.calls.some(c=>c.args?.p_source==='crm_product_category_lines'&&c.args.p_transform==='product_customers'));
+   const clients=host.querySelector('section[aria-label="Clienti · Viso"]');
+   assert.ok(clients.textContent.includes('Cliente Test'));
+   await click(clients.querySelector('tbody tr td:last-child button'));
+   assert.ok(fixture.calls.some(c=>c.args?.p_source==='crm_product_category_lines'&&c.args.p_customer==='C1'&&c.args.p_transform==='product_documents'));
+   const documentButton=[...clients.querySelectorAll('button')].find(button=>button.textContent.includes('FT 1/1'));
+   await click(documentButton);
+   assert.ok(fixture.calls.some(c=>c.args?.p_source==='crm_product_category_lines'&&c.args.p_customer==='C1'&&c.args.p_document==='D1'));
+   await click(host.querySelector('[aria-label="Viso: 2 agenti. Apri dettaglio"]'));
+   const categoryAgents=fixture.calls.find(c=>c.args?.p_source==='crm_product_category_agents');
+   assert.ok(categoryAgents);assert.equal(categoryAgents.args.p_parameters.p_product_category,'Viso');assert.equal(categoryAgents.args.p_parameters.p_order_module,scope.orderModule);
+   assert.equal('p_product'in categoryAgents.args.p_parameters,false);
    await click(host.querySelector('[aria-label="Chiudi dettaglio"]'));
    await click(cards[inactiveIndex+2]);
    assert.ok(fixture.calls.some(c=>c.args?.p_source==='crm_product_category_groups'&&c.args.p_parameters.p_category==='purchased'));
@@ -79,7 +99,7 @@ for(const scope of [{label:'B2B'},{label:'PH',orderModule:'ph'},{label:'PR',orde
 test('category popup respects existing product-screen access',async()=>{
  fixture.calls=[];fixture.allowed=false;const host=document.createElement('div');document.body.append(host);const root=createRoot(host);
  try{
-  await act(async()=>root.render(React.createElement(Dashboard,{data:{},firstOrderSuggestions:empty,scopeCodes:empty,agentCustomers:empty,period,retry(){},onAgentChange(){}})));await act(delay);
+  await act(async()=>root.render(React.createElement(MemoryRouter,null,React.createElement(Dashboard,{data:{},firstOrderSuggestions:empty,scopeCodes:empty,agentCustomers:empty,period,retry(){},onAgentChange(){}}))));await act(delay);
   await click([...host.querySelectorAll('.b2b-kpi-open')].find(c=>c.textContent.includes('Prodotti ordinati per categoria')));
   assert.match(host.querySelector('dialog').textContent,/non autorizzata/);assert.equal(fixture.calls.some(c=>c.args?.p_source==='crm_product_category_groups'),false);
  }finally{await act(async()=>root.unmount());host.remove();fixture.allowed=true;}

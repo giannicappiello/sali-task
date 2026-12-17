@@ -1,4 +1,4 @@
-import {SLOT_TIMES,kindLabel} from '../../../shared/logisticsCalendar.js';
+import {SLOT_TIMES,kindLabel,slotEnd} from '../../../shared/logisticsCalendar.js';
 
 export default function LogisticsBookingForm({value,onChange,onSubmit,busy,error,slots=SLOT_TIMES,internal=false,children}) {
   const field=(name,next)=>onChange({...value,[name]:next});
@@ -20,7 +20,7 @@ export default function LogisticsBookingForm({value,onChange,onSubmit,busy,error
     </div>
     {!blocked && <p className="lc-muted">Inserisci almeno un recapito tra telefono ed email.</p>}
     <fieldset className="lc-time-picker"><legend>{internal?'Fascia oraria':'Scegli una fascia disponibile'}</legend>
-      {slots.length ? <div className="lc-slot-options">{slots.map(slot=><label key={slot} className={value.slot===slot?'selected':''}><input type="radio" name="booking-slot" required checked={value.slot===slot} onChange={()=>field('slot',slot)} />{slot}–{slot==='15:30'?'16:00':SLOT_TIMES[SLOT_TIMES.indexOf(slot)+1]}</label>)}</div> : <p role="status">Nessuna fascia disponibile per questa data. Scegli un altro giorno lavorativo.</p>}
+      {slots.length ? <div className="lc-slot-options">{slots.map(slot=><label key={slot} className={value.slot===slot?'selected':''}><input type="radio" name="booking-slot" required checked={value.slot===slot} onChange={()=>field('slot',slot)} />{slot}–{slotEnd(slot)}</label>)}</div> : <p role="status">Nessuna fascia disponibile per questa data. Scegli un altro giorno lavorativo.</p>}
     </fieldset>
     {children}
     <div className="lc-actions"><button className="lc-primary" disabled={busy || !value.slot} type="submit">{busy?'Salvataggio…':internal?(value.id?'Salva appuntamento':'Aggiungi appuntamento'):'Conferma prenotazione'}</button></div>

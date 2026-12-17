@@ -2,6 +2,29 @@ export const CALENDAR_PATH = '/logistica/calendario-carico-scarico';
 export const PUBLIC_BOOKING_PATH = '/prenota-carico-scarico';
 export const CALENDAR_SCREEN = 'logistica.calendario';
 export const SLOT_TIMES = Array.from({length:16},(_,i)=>`${String(8+Math.floor(i/2)).padStart(2,'0')}:${i%2?'30':'00'}`);
+export const ALL_HALF_HOURS = Array.from({length:48},(_,i)=>`${String(Math.floor(i/2)).padStart(2,'0')}:${i%2?'30':'00'}`);
+export function calendarSchedule(settings={}) {
+  const opening=String(settings.opening_time??'08:00').slice(0,5),closing=String(settings.closing_time??'16:00').slice(0,5),capacity=Number(settings.vehicles_per_slot??1);
+  if(!ALL_HALF_HOURS.includes(opening)||(!ALL_HALF_HOURS.includes(closing)&&closing!=='24:00')||opening>=closing||!Number.isInteger(capacity)||capacity<1||capacity>50) throw Object.assign(new Error('Imposta orari validi a intervalli di 30 minuti e da 1 a 50 mezzi per fascia.'),{status:400});
+  return {opening_time:opening,closing_time:closing,vehicles_per_slot:capacity};
+}
+export function calendarSlots(settings={}) {
+  const schedule=calendarSchedule(settings);
+  return ALL_HALF_HOURS.filter(time=>time>=schedule.opening_time&&time<schedule.closing_time);
+}
+export function slotEnd(time) {
+  const minutes=Number(time.slice(0,2))*60+Number(time.slice(3,5))+30;
+  return `${String(Math.floor(minutes/60)).padStart(2,'0')}:${String(minutes%60).padStart(2,'0')}`;
+}
+export function remainingCapacity(slot,bookings=[],settings={}) {
+  const rows=bookings.filter(row=>row.status!=='cancelled'&&String(row.slot).slice(0,5)===slot);
+  if(rows.some(row=>row.kind==='blocked')) return 0;
+  return Math.max(0,calendarSchedule(settings).vehicles_per_slot-rows.length);
+}
+export function scheduleLabel(settings={}) {
+  const schedule=calendarSchedule(settings),capacity=schedule.vehicles_per_slot;
+  return `${schedule.opening_time}–${schedule.closing_time} · ${capacity} ${capacity===1?'mezzo':'mezzi'} ogni 30 minuti`;
+}
 export const kindLabel = kind => ({delivery:'Consegna',pickup:'Ritiro',blocked:'Indisponibile'}[kind] || kind);
 export function newBooking(day=romeToday(),slot='') {
   return {request_id:globalThis.crypto.randomUUID(),day,slot,kind:'delivery',carrier:'',contact_name:'',reference:'',phone:'',email:'',notes:'',status:'confirmed'};
@@ -21,21 +44,21 @@ export function calendarWeek(day) {
   const monday=addCalendarDays(day,-(weekday===0?6:weekday-1));
   return Array.from({length:5},(_,i)=>addCalendarDays(monday,i));
 }
-export function freeSlots(day,occupied=[],now=new Date()) {
+export function freeSlots(day,occupied=[],now=new Date(),settings={}) {
   if(!isWorkingDay(day)) return [];
   const today=romeToday(now),clock=new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/Rome',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(now);
   if(day<today || day>addCalendarDays(today,180)) return [];
-  return SLOT_TIMES.filter(time=>!(day===today && time<=clock) && !occupied.some(row=>row.status!=='cancelled' && String(row.slot).slice(0,5)===time));
+  return calendarSlots(settings).filter(time=>!(day===today && time<=clock) && remainingCapacity(time,occupied,settings)>0);
 }
-export function validateBooking(input,{internal=false,now=new Date()}={}) {
+export function validateBooking(input,{internal=false,now=new Date(),settings={}}={}) {
   const fail=message=>{throw Object.assign(new Error(message),{status:400});};
   if(!input || typeof input!=='object' || Array.isArray(input)) fail('Prenotazione non valida.');
   if(!validCalendarDay(input.day) || !isWorkingDay(input.day)) fail('Scegli una data dal lunedì al venerdì.');
-  if(!SLOT_TIMES.includes(input.slot)) fail('Scegli una fascia di 30 minuti tra le 08:00 e le 16:00.');
+  if(!(internal&&input.id?ALL_HALF_HOURS:calendarSlots(settings)).includes(input.slot)) fail('Scegli una fascia di 30 minuti negli orari di apertura.');
   if(!['delivery','pickup',...(internal?['blocked']:[])].includes(input.kind)) fail('Tipo di appuntamento non valido.');
   const status=internal?(input.status || 'confirmed'):'confirmed';
   if(!['confirmed','cancelled','completed'].includes(status)) fail('Stato non valido.');
-  if(!input.id && !freeSlots(input.day,[],now).includes(input.slot)) fail('La fascia scelta è trascorsa o oltre il limite di 180 giorni.');
+  if(!input.id && !freeSlots(input.day,[],now,settings).includes(input.slot)) fail('La fascia scelta è trascorsa o oltre il limite di 180 giorni.');
   const result={day:input.day,slot:input.slot,kind:input.kind,status};
   for(const [name,max] of Object.entries({carrier:160,contact_name:160,reference:240,phone:60,email:254,notes:2000})) {
     if(input[name]!=null && typeof input[name]!=='string') fail('Campo non valido: '+name);

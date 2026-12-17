@@ -45,7 +45,7 @@ export default function LogisticsCalendar() {
   const bookings=data?.bookings||[],active=bookings.filter(b=>b.status!=='cancelled'),canWrite=data?.canWrite===true;
   const configuredSlots=calendarSlots(data?.settings),slots=[...new Set([...configuredSlots,...active.map(booking=>booking.slot.slice(0,5))])].sort();
   const dateLabel=value=>new Date(value+'T12:00:00').toLocaleDateString('it-IT',{weekday:'short',day:'2-digit',month:'2-digit'});
-  const availableSlots=form?[...new Set([...configuredSlots,...(form.id?[form.slot]:[])])].sort().filter(slot=>{
+  const availableSlots=form?[...new Set([...configuredSlots,...(form.id&&form.slot?[form.slot]:[])])].sort().filter(slot=>{
     if(form.id&&slot===form.slot)return true;
     const others=active.filter(b=>b.day===form.day&&b.id!==form.id);
     return form.kind==='blocked'?!others.some(b=>b.slot.slice(0,5)===slot):remainingCapacity(slot,others,data?.settings)>0;

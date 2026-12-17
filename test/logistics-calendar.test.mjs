@@ -66,6 +66,7 @@ test('configured hours and capacity drive public slots, including the last half-
   assert.equal(slotEnd('17:30'),'18:00');assert.equal(slotEnd('23:30'),'24:00');
   for(const patch of [{opening_time:'18:00'},{opening_time:'07:15'},{vehicles_per_slot:0},{vehicles_per_slot:1.5},{vehicles_per_slot:51}])assert.throws(()=>calendarSchedule({...settings,...patch}));
   assert.equal(validateBooking(booking({slot:'07:00'}),{settings}).slot,'07:00');
+  assert.throws(()=>validateBooking(booking({slot:'18:00'}),{settings}),error=>error.status===409);
 });
 
 test('configured capacity accepts exactly N bookings and a block closes the whole slot',{skip:!process.env.PGLITE_MODULE},async()=>{

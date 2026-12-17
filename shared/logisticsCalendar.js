@@ -51,10 +51,11 @@ export function freeSlots(day,occupied=[],now=new Date(),settings={}) {
   return calendarSlots(settings).filter(time=>!(day===today && time<=clock) && remainingCapacity(time,occupied,settings)>0);
 }
 export function validateBooking(input,{internal=false,now=new Date(),settings={}}={}) {
-  const fail=message=>{throw Object.assign(new Error(message),{status:400});};
+  const fail=(message,status=400)=>{throw Object.assign(new Error(message),{status});};
   if(!input || typeof input!=='object' || Array.isArray(input)) fail('Prenotazione non valida.');
   if(!validCalendarDay(input.day) || !isWorkingDay(input.day)) fail('Scegli una data dal lunedì al venerdì.');
-  if(!(internal&&input.id?ALL_HALF_HOURS:calendarSlots(settings)).includes(input.slot)) fail('Scegli una fascia di 30 minuti negli orari di apertura.');
+  if(!ALL_HALF_HOURS.includes(input.slot)) fail('Scegli una fascia valida di 30 minuti.');
+  if(!(internal&&input.id)&&!calendarSlots(settings).includes(input.slot)) fail('La fascia scelta è fuori dagli orari di apertura aggiornati. Ricarico le disponibilità.',409);
   if(!['delivery','pickup',...(internal?['blocked']:[])].includes(input.kind)) fail('Tipo di appuntamento non valido.');
   const status=internal?(input.status || 'confirmed'):'confirmed';
   if(!['confirmed','cancelled','completed'].includes(status)) fail('Stato non valido.');

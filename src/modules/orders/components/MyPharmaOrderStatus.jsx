@@ -17,7 +17,8 @@ export default function MyPharmaOrderStatus({ orderId }) {
     let timer;
     async function read() {
       const { data, error } = await supabase.from("ordini_ph_mypharma")
-        .select("stato,mypharma_order_id,errore").eq("ordine_id", orderId).maybeSingle();
+        .select("stato,mypharma_order_id,stato_principale,stato_stralcio,mypharma_ox_order_id,errore")
+        .eq("ordine_id", orderId).maybeSingle();
       if (!active) return;
       setResult(error ? { errore: "Stato di sincronizzazione non disponibile." } : data);
       if (data?.stato === "in_attesa" || data?.stato === "in_corso") timer = window.setTimeout(read, 5000);
@@ -27,9 +28,16 @@ export default function MyPharmaOrderStatus({ orderId }) {
   }, [orderId]);
 
   if (!result) return null;
+  const parts = [
+    { title: "Ordine principale", state: result.stato_principale, id: result.mypharma_order_id },
+    { title: "Stralcio OX", state: result.stato_stralcio, id: result.mypharma_ox_order_id },
+  ].filter((part) => part.state);
   return <div role="status">
     <span>MYPharma</span>
-    {result.stato && <strong>{labels[result.stato]}{result.mypharma_order_id && ` · ${result.mypharma_order_id}`}</strong>}
+    {result.stato && <strong>{labels[result.stato]}{!parts.length && result.mypharma_order_id && ` · ${result.mypharma_order_id}`}</strong>}
+    {parts.map(({ title, state, id }) => <span key={title}>
+      {title} · {id || (state === "in_attesa" && result.stato === "da_verificare" ? "Invio sospeso" : labels[state])}
+    </span>)}
     {result.errore && <span>{result.errore}</span>}
   </div>;
 }

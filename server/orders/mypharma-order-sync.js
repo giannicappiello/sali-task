@@ -1,8 +1,13 @@
 import process from "node:process";
 import { enrichOrderLinesWithBarcode } from "../../src/modules/orders/services/orderLineBarcode.js";
+import { readMyPharmaAvailability, splitMyPharmaOrder } from "./mypharma-stock-split.js";
 
 const api = "https://api.mypharma.it";
 const jobs = "ordini_ph_mypharma";
+const partColumns = {
+  principale: { state: "stato_principale", orderId: "mypharma_order_id" },
+  stralcio: { state: "stato_stralcio", orderId: "mypharma_ox_order_id" },
+};
 const directCustomerAgentCode = "602.00003";
 const legacyAgentNames = {
   // Mexal stores this agent as "Bosco Alessandro" without a separate given name.
@@ -72,6 +77,10 @@ async function loadMyPharmaUserAgent(db, agentCode) {
   throw new Error(`Nome e cognome dell’agente ${code} mancanti o discordanti. Impossibile determinare l’utente MyPharma.`);
 }
 
+function orderProductLines(lines) {
+  return lines.filter((line) => !line.riga_spedizione && !line.riga_descrittiva);
+}
+
 export function buildMyPharmaOrder(order, lines, userAgent = null) {
   const reference = String(order.numero_ordine_visualizzato || "").trim();
   const date = String(order.data_ordine || "");
@@ -83,7 +92,7 @@ export function buildMyPharmaOrder(order, lines, userAgent = null) {
     timeZone: "Europe/Rome", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
   }).format(confirmedAt);
   let total = asCents(order.addebito_spedizione ?? 0);
-  const products = lines.filter((line) => !line.riga_spedizione && !line.riga_descrittiva).map((line) => {
+  const products = orderProductLines(lines).map((line) => {
     const barcode = String(line.ean ?? "").trim();
     const quantity = Number(line.quantita);
     if (!/^(?:\d{8}|\d{12,14})$/.test(barcode)) throw new Error(`Barcode mancante o non valido per l’articolo ${line.codice_articolo || "senza codice"}.`);
@@ -128,7 +137,7 @@ async function post(path, body, fetchImpl) {
   }
 }
 
-async function prepareOrder(db, orderId, fetchImpl, env) {
+async function prepareOrder(db, orderId, fetchImpl, env, readAvailability) {
   const [{ data: order, error: orderError }, { data: lines, error: lineError }] = await Promise.all([
     db.from("ordini_testate")
       .select("id,modulo_ordini,stato,confermato_at,data_ordine,numero_ordine_visualizzato,partita_iva,codice_cliente,codice_agente_mexal,destinazione_mexal,indirizzo_spedizione,totale_imponibile,addebito_spedizione,commenti")
@@ -153,7 +162,10 @@ async function prepareOrder(db, orderId, fetchImpl, env) {
     loadMyPharmaUserAgent(db, order.codice_agente_mexal),
   ]);
   const payload = buildMyPharmaOrder(order, enriched, userAgent);
+  const codes = orderProductLines(enriched).map((line) => String(line.codice_articolo || "").trim().toUpperCase());
+  if (codes.some((code) => !code)) throw new Error("Codice articolo Mexal mancante nelle righe MyPharma.");
   if (!env.MYPHARMA_USERNAME?.trim() || !env.MYPHARMA_PASSWORD) throw new Error("Credenziali MyPharma non configurate.");
+  const parts = splitMyPharmaOrder(payload, codes, await readAvailability(codes));
   const login = await post("/user/logIn", { user: env.MYPHARMA_USERNAME.trim(), password: env.MYPHARMA_PASSWORD }, fetchImpl);
   if (typeof login.token !== "string" || !login.token.trim()) throw new Error("Autenticazione MyPharma non riuscita.");
   const lookup = await post("/external/viewClient", { token: login.token, client_partita_iva: vat }, fetchImpl);
@@ -164,7 +176,8 @@ async function prepareOrder(db, orderId, fetchImpl, env) {
       ? "Cliente MyPharma non autorizzato per questo account."
       : "Cliente MyPharma non trovato per partita IVA.");
   }
-  return { ...payload, token: login.token, id_client: id, id_address: resolveMyPharmaAddress(order, lookup.indirizzi) };
+  const credentials = { token: login.token, id_client: id, id_address: resolveMyPharmaAddress(order, lookup.indirizzi) };
+  return { parts, credentials };
 }
 
 function diagnostic(result) {
@@ -176,16 +189,7 @@ function diagnostic(result) {
   return "MyPharma non ha confermato la creazione. Verifica l’ordine prima di ritentare.";
 }
 
-async function processOrder(db, orderId, fetchImpl, env) {
-  let payload;
-  try {
-    payload = await prepareOrder(db, orderId, fetchImpl, env);
-  } catch (error) {
-    return {
-      stato: "errore",
-      errore: error instanceof Error ? error.message : "Impossibile preparare l’invio MyPharma.",
-    };
-  }
+async function createOrderPart(payload, fetchImpl) {
   let result;
   try {
     result = await post("/external/createOrder", payload, fetchImpl);
@@ -194,22 +198,74 @@ async function processOrder(db, orderId, fetchImpl, env) {
   }
   const externalId = String(result?.order_id ?? "");
   if (result?.status === "OK" && /^[A-Za-z0-9._/-]{1,100}$/.test(externalId)) {
-    return { stato: "inviato", mypharma_order_id: externalId };
+    return { stato: "inviato", externalId };
   }
   return { stato: "da_verificare", errore: diagnostic(result) };
 }
 
-export async function runMyPharmaOrderQueue(db, { fetchImpl = globalThis.fetch, env = process.env, limit = 8 } = {}) {
+function updateActiveJob(db, orderId, values) {
+  return db.from(jobs).update(values).eq("ordine_id", orderId).eq("stato", "in_corso");
+}
+
+async function saveJob(update) {
+  const { data, error } = await update.select("ordine_id").single();
+  if (error || !data) throw error || new Error("Esito MyPharma non registrato.");
+}
+
+async function processOrder(db, orderId, fetchImpl, env, readAvailability) {
+  let order;
+  try {
+    order = await prepareOrder(db, orderId, fetchImpl, env, readAvailability);
+  } catch (error) {
+    return {
+      stato: "errore",
+      errore: error instanceof Error ? error.message : "Impossibile preparare l’invio MyPharma.",
+    };
+  }
+
+  await saveJob(updateActiveJob(db, orderId, {
+    stato_principale: order.parts.principale ? "in_attesa" : null,
+    stato_stralcio: order.parts.stralcio ? "in_attesa" : null,
+  }).is("stato_principale", null).is("stato_stralcio", null).is("mypharma_order_id", null).is("mypharma_ox_order_id", null));
+
+  let previousId = null;
+  for (const [kind, columns] of Object.entries(partColumns)) {
+    const part = order.parts[kind];
+    if (!part) continue;
+
+    await saveJob(updateActiveJob(db, orderId, { [columns.state]: "in_corso" }).eq(columns.state, "in_attesa"));
+    let result = await createOrderPart({ ...part, ...order.credentials }, fetchImpl);
+    if (result.externalId && result.externalId === previousId) {
+      result = { stato: "da_verificare", errore: "MyPharma ha restituito lo stesso ID per l’ordine principale e lo stralcio." };
+    }
+    const error = result.errore
+      ? `${kind === "principale" ? "Ordine principale" : "Stralcio OX"}: ${result.errore}`
+      : null;
+    await saveJob(updateActiveJob(db, orderId, {
+      [columns.state]: result.stato,
+      ...(result.externalId ? { [columns.orderId]: result.externalId } : {}),
+      ...(error ? { errore: error } : {}),
+    }).eq(columns.state, "in_corso"));
+
+    if (result.stato === "da_verificare") {
+      return { stato: result.stato, errore: error };
+    }
+    previousId = result.externalId;
+  }
+  return { stato: "inviato" };
+}
+
+export async function runMyPharmaOrderQueue(db, {
+  fetchImpl = globalThis.fetch, env = process.env, limit = 8, readAvailability = readMyPharmaAvailability,
+} = {}) {
+  const started = Date.now();
   let processed = 0;
-  while (processed < limit) {
+  while (processed < limit && Date.now() - started < 480_000) {
     const { data: orderId, error: claimError } = await db.rpc("ordini_ph_claim_mypharma");
     if (claimError) throw claimError;
     if (!orderId) break;
-    const result = await processOrder(db, orderId, fetchImpl, env);
-    const { data, error } = await db.from(jobs)
-      .update({ ...result, completato_il: new Date().toISOString() })
-      .eq("ordine_id", orderId).eq("stato", "in_corso").select("ordine_id").single();
-    if (error || !data) throw error || new Error("Esito MyPharma non registrato.");
+    const result = await processOrder(db, orderId, fetchImpl, env, readAvailability);
+    await saveJob(updateActiveJob(db, orderId, { ...result, completato_il: new Date().toISOString() }));
     processed++;
   }
   return processed;

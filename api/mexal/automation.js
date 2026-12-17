@@ -2,6 +2,10 @@ import productionActions from "../../server/production-actions-handler.js";
 import { handleInventorySnapshot } from "../../server/progremes-inventory.js";
 
 export default async function handler(req, res) {
+  if(req.query?.route==='logistics-calendar') {
+    const {default:calendar}=await import('../../server/logistics-calendar.js');
+    return calendar(req,res);
+  }
   if(req.query?.route==='anomalies-cron') {
     const {handleAnomalyCron}=await import('../../server/anomalies/worker.js');
     return handleAnomalyCron(req,res);

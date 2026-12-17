@@ -1,4 +1,5 @@
 export const WORKSPACE_MODULES = Object.freeze({
+  calendario_logistica: { code: "calendario_logistica", label: "Calendario carico/scarico", kind: "business", departmentAssignable: true, roleConfigurable: true },
   anomalie: { code: "anomalie", label: "Anomalie", kind: "business", departmentAssignable: true, roleConfigurable: true },
   hr: { code: "hr", label: "Modulo HR", kind: "business", selfServiceLevel: "scrittura" },
   human_resources: { code: "human_resources", label: "Human Resources", kind: "business", selfServiceLevel: "scrittura" },

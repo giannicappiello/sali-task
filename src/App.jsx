@@ -32,6 +32,8 @@ const Products = lazy(() => import("./pages/Products/Products"));
 const WarehouseDashboard = lazy(() => import("./pages/Warehouse/WarehouseDashboard"));
 const Anomalies = lazy(() => import("./pages/Anomalies/Anomalies"));
 const OrderPreparation = lazy(() => import("./pages/Warehouse/OrderPreparation"));
+const LogisticsCalendar = lazy(() => import("./pages/Warehouse/LogisticsCalendar.jsx"));
+const LogisticsPublicBooking = lazy(() => import("./pages/Warehouse/LogisticsPublicBooking.jsx"));
 const Documentation = lazy(() => import("./pages/Documentation/Documentation"));
 const ProductSpecificationPage = lazy(() => import("./pages/Documentation/ProductSpecificationPage"));
 const PrivateDocuments = lazy(() => import("./pages/Documentation/PrivateDocuments"));
@@ -120,6 +122,7 @@ function App() {
       <Suspense fallback={<Loader />}>
         <Routes>
           <Route path="/login" element={<Login />} />
+          <Route path="/prenota-carico-scarico" element={<LogisticsPublicBooking />} />
 
           <Route element={<ProtectedRoute />}>
             <Route path="/" element={<Layout />}>
@@ -145,6 +148,7 @@ function App() {
               <Route path="products" element={<WorkspaceAccessGuard moduleCode="prodotti"><Products /></WorkspaceAccessGuard>} />
               <Route path="magazzino" element={<Navigate to="/magazzino-dashboard" replace />} />
               <Route path="logistica/allestisci-ordini" element={<WorkspaceAccessGuard moduleCode="allestisci_ordini" screenCode="magazzino.allestisci_ordini"><OrderPreparation /></WorkspaceAccessGuard>} />
+              <Route path="logistica/calendario-carico-scarico" element={<WorkspaceAccessGuard moduleCode="calendario_logistica" screenCode="logistica.calendario"><LogisticsCalendar /></WorkspaceAccessGuard>} />
               <Route path="magazzino/allestisci-ordini" element={<LegacyOrderPreparationRedirect />} />
               <Route path="magazzino-dashboard" element={<WorkspaceAccessGuard moduleCode="magazzino" screenCode="magazzino"><WarehouseDashboard /></WorkspaceAccessGuard>} />
               <Route path="anomalie/:id?" element={<WorkspaceAccessGuard moduleCode="anomalie" screenCode="anomalie.registro"><Anomalies /></WorkspaceAccessGuard>} />

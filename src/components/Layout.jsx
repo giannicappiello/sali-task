@@ -62,6 +62,7 @@ const baseMenuItems = [
 ];
 
 const pageInfo = {
+  "/logistica/calendario-carico-scarico": { title: "Calendario carico/scarico", subtitle: "Prenotazioni corrieri e appuntamenti di magazzino." },
   "/logistica/allestisci-ordini": { title: "Allestisci Ordini", subtitle: "Scansioni, lotti FIFO, colli e bancali." },
   "/home": { title: "Home", subtitle: "Accesso rapido ai moduli del Workspace." },
   "/hr": { title: "Human Resources", subtitle: "Presenze, turni e gestione delle richieste." },

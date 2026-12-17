@@ -3,6 +3,7 @@ import CrmB2BFinancialDialog from './CrmB2BFinancialDialog';
 import {scopeBeautyOrders} from './orderDashboardScope';
 import { useAuth } from '../../contexts/AuthContext';
 import CrmProductPurchaseTable from './CrmProductPurchaseTable';
+import CrmProductCategoryTable from './CrmProductCategoryTable';
 import {loadDashboardProductSummary} from './dashboardProducts';
 import { CUSTOMER_PRODUCT_SCREENS } from './customerProducts';
 import CrmOpenOrdersDialog from './CrmOpenOrdersDialog';
@@ -86,8 +87,9 @@ export default function CrmB2BDashboard({ data, firstOrderSuggestions, loading, 
   const clientColumn = { key: 'customer',remoteFields:['ragione_sociale','customer_name','crm_accounts.nome','nome'], label: 'Cliente', value: r => r.ragione_sociale || r.customer_name || r.crm_accounts?.nome || r.nome, render: r => <CrmCustomerLink crmType="b2b" customerCode={r.codice_cliente || r.customer_code || r.crm_accounts?.codice_cliente_mexal} accountId={r.account_id || r.crm_accounts?.id} name={r.ragione_sociale || r.customer_name || r.crm_accounts?.nome || r.nome} period={period}/> };
   function detail() {
     let rows = []; let columns;
-    if (selected.kind === 'products') {
+    if (selected.kind === 'products' || selected.kind === 'product-categories') {
       if (!hasScreenAccess(CUSTOMER_PRODUCT_SCREENS[selected.metric === 'purchased' ? 'purchased' : 'ordered'].code)) return <p>Schermata prodotti non autorizzata per il tuo profilo.</p>;
+      if (selected.kind === 'product-categories') return <CrmProductCategoryTable parameters={{p_crm_type:'b2b',p_from:period.from,p_to:period.to,p_agent:agent||null,...orderParams,p_category:selected.metric}}/>;
       return <CrmProductPurchaseTable remote parameters={{p_crm_type:'b2b',p_from:period.from,p_to:period.to,p_agent:agent||null,...orderParams,p_category:selected.metric}}/>;
     } else if (selected.kind === 'beauty') {
       if (extra.errors.beauty) return <p role="alert">{extra.errors.beauty}</p>;
@@ -144,6 +146,8 @@ export default function CrmB2BDashboard({ data, firstOrderSuggestions, loading, 
         {card('Prodotti acquistati', productCount('purchased'), 'Prodotti distinti fatturati nel periodo', 'Articoli presenti nelle righe delle fatture del periodo selezionato, filtrati per agente. Ogni codice prodotto è contato una sola volta; quantità totali e importi netti con segno delle note di credito nel dettaglio.', { kind: 'products', metric: 'purchased' })}
         {card('Prodotti prenotati', productCount('reserved'), 'Prodotti distinti nel periodo', 'Articoli delle prenotazioni PH e degli OCI PR verificati aperti e non fatturati. Ogni codice prodotto è contato una sola volta; quantità e unità sono nel dettaglio.', { kind: 'products', metric: 'reserved' })}
         {card('Clienti senza attività nel periodo', data.inactive_customers, 'Nessun documento da 90 giorni', 'Indicatore commerciale di inattività: non modifica lo stato attivo/non attivo del CRM.', customer('inactive'))}
+        {card('Prodotti ordinati per categoria', productCount('ordered'), 'Prodotti distinti · raggruppati per categoria', 'Stessi prodotti e filtri della card Prodotti ordinati, raggruppati per categoria del catalogo. Espandi una categoria per vedere i prodotti, le quantità e gli importi IVA esclusa. Le categorie mancanti sono indicate esplicitamente.', {kind:'product-categories',metric:'ordered'})}
+        {card('Prodotti fatturati per categoria', productCount('purchased'), 'Prodotti distinti fatturati · raggruppati per categoria', 'Stessi prodotti e filtri della card Prodotti acquistati, raggruppati per categoria del catalogo. Quantità e importi netti rispettano il segno delle note di credito. Espandi una categoria per i prodotti e i relativi dettagli.', {kind:'product-categories',metric:'purchased'})}
       </div></section>
       <section className="b2b-kpi-section"><h2>2. Relazione commerciale e riordini</h2><div className="crm-kpi-grid">
         {[['Prospect','prospects','prospect','Clienti senza ordini documentati.'],['Primo ordine','first_order','primo_ordine','Clienti con un solo ordine.'],['Riordini','reorders','reorders','Clienti con almeno due ordini.'],['A rischio','at_risk','a_rischio','Clienti oltre la frequenza attesa, secondo le soglie configurate.'],['Dormienti','dormant','dormiente','Clienti oltre la soglia di dormienza configurata.'],['Persi','lost','perso','Clienti oltre la soglia di perdita configurata.']].map(([label, key, metric, info]) => card(label, lifeValue(key), 'Ciclo cliente · situazione attuale', info, { kind: 'lifecycle', metric }))}

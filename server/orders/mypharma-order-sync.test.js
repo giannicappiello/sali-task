@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildMyPharmaOrder, resolveMyPharmaAddress, runMyPharmaOrderQueue } from "./mypharma-order-sync.js";
+import { buildMyPharmaOrder, formatMyPharmaUserAgent, resolveMyPharmaAddress, runMyPharmaOrderQueue } from "./mypharma-order-sync.js";
 
 const order = {
   id: "order",
@@ -10,6 +10,7 @@ const order = {
   data_ordine: "2026-11-19",
   numero_ordine_visualizzato: "123/2026",
   partita_iva: "IT00000000001",
+  codice_agente_mexal: "602.00068",
   destinazione_mexal: { indirizzo: "Via Roma, 61/A", cap: "00101", localita: "Roma", provincia: "RM" },
   totale_imponibile: 15.58,
   addebito_spedizione: 10,
@@ -21,18 +22,29 @@ const lines = [
 const address = { address_id: 32, address: "VIA ROMA", num_civico: "61 A", city: "ROMA", provincia: "RM", cap: "00101" };
 
 test("sends the EAN in product_code and charges freight once", () => {
-  assert.deepEqual(buildMyPharmaOrder(order, lines), {
+  assert.deepEqual(buildMyPharmaOrder(order, lines, "fdeangelis"), {
     prodotti: [{ product_code: "0123456789012", product_price: "2,79", ordered_quantity: 2 }],
     spese_trasporto: "10,00",
     order_number: "123/2026",
     order_date: "2026-11-19 16:50",
     order_note: "",
+    user_agent: "fdeangelis",
   });
   assert.throws(() => buildMyPharmaOrder({ ...order, totale_imponibile: 15.57 }, lines), /imponibile/);
+  assert.throws(() => buildMyPharmaOrder({ ...order, numero_ordine_visualizzato: null }, lines), /riferimento/);
+});
+
+test("formats the given-name initial and full surname for MyPharma", () => {
+  assert.equal(formatMyPharmaUserAgent({ nome: " Francesco ", cognome: " De  Angelis " }), "fdeangelis");
+  assert.equal(formatMyPharmaUserAgent({ nome: "Pierpaolo", cognome: "Annecchino" }), "pannecchino");
+  assert.equal(formatMyPharmaUserAgent({ nome: "Abbaticchio Virginio Filippo", cognome: "Abbaticchio" }), "vabbaticchio");
+  assert.equal(formatMyPharmaUserAgent({ nome: null, cognome: "De Angelis Francesco" }), null);
 });
 
 test("requires a unique matching delivery address", () => {
   assert.equal(resolveMyPharmaAddress(order, [address, { ...address, cap: "10100" }]), 32);
+  const withCivicPrefix = { ...order, destinazione_mexal: { ...order.destinazione_mexal, indirizzo: "Via Roma, n.61/A" } };
+  assert.equal(resolveMyPharmaAddress(withCivicPrefix, [address]), 32);
   assert.throws(() => resolveMyPharmaAddress(order, [address, { ...address, address_id: 33 }]), /univoca/);
 });
 
@@ -55,6 +67,12 @@ function fakeQueue() {
             return { eq: () => ({ eq: () => ({ select: () => ({ single: async () => ({ data: { ordine_id: order.id } }) }) }) }) };
           },
         };
+      }
+      if (table === "mexal_agenti") {
+        return { select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { id: "agent", nome: null, cognome: "Francesco De Angelis" } }) }) }) };
+      }
+      if (table === "utenti") {
+        return { select: () => ({ eq: () => ({ not: async () => ({ data: [{ nome: "Francesco", cognome: "De Angelis" }] }) }) }) };
       }
       const read = table === "ordini_testate" ? { data: order } : { data: lines };
       return {
@@ -90,6 +108,9 @@ for (const [result, status] of [
       const body = JSON.parse(options.body);
       assert.equal(body.id_client, 22);
       assert.equal(body.id_address, 32);
+      assert.equal(body.order_number, "123/2026");
+      assert.equal(body.user_agent, "fdeangelis");
+      assert.equal(Object.hasOwn(body, "agent_name"), false);
       assert.equal(body.prodotti[0].product_code, "0123456789012");
       assert.equal(Object.hasOwn(body.prodotti[0], "ean_code"), false);
       if (result instanceof Error) throw result;

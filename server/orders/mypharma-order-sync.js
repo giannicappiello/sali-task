@@ -3,9 +3,18 @@ import { enrichOrderLinesWithBarcode } from "../../src/modules/orders/services/o
 
 const api = "https://api.mypharma.it";
 const jobs = "ordini_ph_mypharma";
+const directCustomerAgentCode = "602.00003";
+const legacyAgentNames = {
+  // Mexal stores this agent as "Bosco Alessandro" without a separate given name.
+  "602.00071": { nome: "Alessandro", cognome: "Bosco" },
+};
 
 function normalize(value) {
   return String(value ?? "").normalize("NFD").toUpperCase().replace(/[^A-Z0-9]/g, "");
+}
+
+function normalizeStreet(value) {
+  return normalize(String(value ?? "").replace(/(?:^|[\s,])n[.°]\s*(?=\d)/gi, " "));
 }
 
 function asCents(value) {
@@ -20,13 +29,13 @@ export function resolveMyPharmaAddress(order, addresses) {
   const target = order.destinazione_mexal || {};
   const complete = [target.indirizzo, target.cap, target.localita, target.provincia].every(Boolean);
   const matches = (addresses || []).filter((address) => {
-    const street = normalize([address.address, address.num_civico].join(" "));
+    const street = normalizeStreet([address.address, address.num_civico].join(" "));
     if (!street || !address.cap || !address.city || !address.provincia) return false;
     return complete
-      ? street === normalize(target.indirizzo) && normalize(address.cap) === normalize(target.cap)
+      ? street === normalizeStreet(target.indirizzo) && normalize(address.cap) === normalize(target.cap)
         && normalize(address.city) === normalize(target.localita) && normalize(address.provincia) === normalize(target.provincia)
-      : normalize([address.address, address.num_civico, address.cap, address.city, address.provincia].join(" "))
-        === normalize(order.indirizzo_spedizione);
+      : normalizeStreet([address.address, address.num_civico, address.cap, address.city, address.provincia].join(" "))
+        === normalizeStreet(order.indirizzo_spedizione);
   });
   if (matches.length !== 1 || !Number.isSafeInteger(Number(matches[0].address_id)) || Number(matches[0].address_id) <= 0) {
     throw new Error("Indirizzo di consegna senza corrispondenza univoca in MyPharma.");
@@ -34,8 +43,36 @@ export function resolveMyPharmaAddress(order, addresses) {
   return Number(matches[0].address_id);
 }
 
-export function buildMyPharmaOrder(order, lines) {
-  const reference = String(order.numero_ordine_visualizzato || order.id).trim();
+export function formatMyPharmaUserAgent({ nome, cognome }) {
+  const givenNames = String(nome || "").trim().toLowerCase().split(/\s+/);
+  const surnames = String(cognome || "").trim().toLowerCase().split(/\s+/);
+  const includesSurname = surnames[0] && surnames.every((word, index) => word === givenNames[index]);
+  const firstName = includesSurname ? givenNames[surnames.length] : givenNames[0];
+  const initial = firstName?.match(/^\p{L}/u)?.[0];
+  return initial && surnames[0] ? initial + surnames.join("") : null;
+}
+
+async function loadMyPharmaUserAgent(db, agentCode) {
+  const code = String(agentCode || "").trim();
+  if (!code || code === directCustomerAgentCode) return null;
+  const { data: agent, error } = await db.from("mexal_agenti").select("id,nome,cognome").eq("codice", code).maybeSingle();
+  if (error || !agent) throw new Error("Anagrafica agente Workspace non disponibile per l’invio MyPharma.");
+  const officialName = formatMyPharmaUserAgent(agent);
+  if (officialName) return officialName;
+
+  const results = await Promise.all([
+    db.from("utenti").select("nome,cognome").eq("mexal_agente_id", agent.id).not("attivo", "is", false),
+    db.from("utenti").select("nome,cognome").eq("codice_agente_mexal", code).not("attivo", "is", false),
+  ]);
+  if (results.some((result) => result.error)) throw new Error("Profili agente Workspace non disponibili per l’invio MyPharma.");
+  const names = new Set(results.flatMap((result) => result.data || []).map(formatMyPharmaUserAgent).filter(Boolean));
+  if (names.size === 1) return [...names][0];
+  if (names.size === 0 && legacyAgentNames[code]) return formatMyPharmaUserAgent(legacyAgentNames[code]);
+  throw new Error(`Nome e cognome dell’agente ${code} mancanti o discordanti. Impossibile determinare l’utente MyPharma.`);
+}
+
+export function buildMyPharmaOrder(order, lines, userAgent = null) {
+  const reference = String(order.numero_ordine_visualizzato || "").trim();
   const date = String(order.data_ordine || "");
   const confirmedAt = new Date(order.confermato_at);
   if (!reference || reference.length > 100 || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(+confirmedAt)) {
@@ -65,6 +102,7 @@ export function buildMyPharmaOrder(order, lines) {
     order_number: reference,
     order_date: `${date} ${time}`,
     order_note: String(order.commenti || ""),
+    ...(userAgent ? { user_agent: userAgent } : {}),
   };
 }
 
@@ -92,7 +130,7 @@ async function post(path, body, fetchImpl) {
 async function prepareOrder(db, orderId, fetchImpl, env) {
   const [{ data: order, error: orderError }, { data: lines, error: lineError }] = await Promise.all([
     db.from("ordini_testate")
-      .select("id,modulo_ordini,stato,confermato_at,data_ordine,numero_ordine_visualizzato,partita_iva,codice_cliente,destinazione_mexal,indirizzo_spedizione,totale_imponibile,addebito_spedizione,commenti")
+      .select("id,modulo_ordini,stato,confermato_at,data_ordine,numero_ordine_visualizzato,partita_iva,codice_cliente,codice_agente_mexal,destinazione_mexal,indirizzo_spedizione,totale_imponibile,addebito_spedizione,commenti")
       .eq("id", orderId).single(),
     db.from("ordini_righe").select("codice_articolo,ean,quantita,prezzo_netto,riga_spedizione,riga_descrittiva")
       .eq("ordine_id", orderId).order("mexal_posizione").order("id"),
@@ -109,8 +147,11 @@ async function prepareOrder(db, orderId, fetchImpl, env) {
   }
   vat = vat.replace(/^IT/, "");
   if (!vat) throw new Error("Partita IVA mancante nell’anagrafica Workspace.");
-  const enriched = await enrichOrderLinesWithBarcode(db, lines);
-  const payload = buildMyPharmaOrder(order, enriched);
+  const [enriched, userAgent] = await Promise.all([
+    enrichOrderLinesWithBarcode(db, lines),
+    loadMyPharmaUserAgent(db, order.codice_agente_mexal),
+  ]);
+  const payload = buildMyPharmaOrder(order, enriched, userAgent);
   if (!env.MYPHARMA_USERNAME?.trim() || !env.MYPHARMA_PASSWORD) throw new Error("Credenziali MyPharma non configurate.");
   const login = await post("/user/logIn", { user: env.MYPHARMA_USERNAME.trim(), password: env.MYPHARMA_PASSWORD }, fetchImpl);
   if (typeof login.token !== "string" || !login.token.trim()) throw new Error("Autenticazione MyPharma non riuscita.");

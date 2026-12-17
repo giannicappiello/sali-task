@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 
-const migrationPath='supabase/migrations/20261217145240_crm_product_category_kpis.sql';
+const migrationPath='supabase/migrations/20261217150449_crm_product_category_kpis.sql';
 test('category KPIs preserve scopes, credits, uncategorized products and global pagination',async()=>{
  const {PGlite}=await import(process.env.PGLITE_MODULE),db=new PGlite();
  try{

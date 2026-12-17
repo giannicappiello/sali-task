@@ -8,12 +8,14 @@ import {
   Send,
   Trash2,
   RefreshCw,
+  Forward,
 } from "lucide-react";
 import { supabase } from "../../lib/supabaseClient";
 import { clearConversationPushNotifications, dispatchMessagePush } from "../../lib/pushNotifications";
 import { useAuth } from "../../contexts/AuthContext";
 import { useSearchParams } from "react-router-dom";
 import ChatDirectory from "./ChatDirectory.jsx";
+import ForwardMessageDialog, { ForwardedMessage } from "./ForwardMessageDialog.jsx";
 import { canSelectChatUser, chatUserName } from "./chatDirectory.js";
 import "./Messages.css";
 
@@ -42,6 +44,8 @@ function Messages() {
   const [directoryLoading, setDirectoryLoading] = useState(true);
   const [directoryError, setDirectoryError] = useState("");
   const [chatError, setChatError] = useState("");
+  const [forwardMessage, setForwardMessage] = useState(null);
+  const [chatNotice, setChatNotice] = useState("");
   const [mobileChatOpen, setMobileChatOpen] = useState(() => Boolean(searchParams.get("conversation")));
   const [allowedConversationIds, setAllowedConversationIds] = useState([]);
 
@@ -345,6 +349,7 @@ function Messages() {
         mittente_id,
         messaggio,
         created_at,
+        inoltro:chat_inoltri(autore_originale,inviato_originale_il,testo_originale,commento),
         utenti(nome, cognome, avatar_url)
       `)
       .eq("conversazione_id", conversationId)
@@ -621,6 +626,19 @@ function Messages() {
     }
   }
 
+  async function forwardSelectedMessage(parameters, recipientName) {
+    const { data, error } = await supabase.rpc("chat_forward_message", parameters);
+    if (error) throw error;
+    setChatNotice(`Messaggio inoltrato a ${recipientName}.`);
+    // The RPC has already committed. A refresh or push failure must not invite a second send.
+    dispatchMessagePush(data.message_id, data.conversation_id)
+      .catch(error => console.error("Notifica inoltro non riuscita:", error));
+    await Promise.allSettled([
+      loadConversations(false),
+      ...(selectedConversation?.id === data.conversation_id ? [loadMessages(data.conversation_id)] : []),
+    ]);
+  }
+
   function formatTime(date) {
     if (!date) return "";
 
@@ -688,6 +706,7 @@ function Messages() {
         </div>
       </div>
       {chatError && <div className="messages-error" role="alert">{chatError}</div>}
+      {chatNotice && <div className="chat-forward-notice" role="status">{chatNotice}</div>}
 
       <div className="messages-layout">
         <aside className="messages-sidebar panel">
@@ -795,7 +814,9 @@ function Messages() {
 
                         <div className="chat-bubble">
                           <strong>{mine ? "Tu" : `${message.utenti?.nome || ""} ${message.utenti?.cognome || ""}`.trim() || "Utente"}</strong>
-                          <p>{message.messaggio}</p>
+                          {message.inoltro ? <ForwardedMessage
+                            author={message.inoltro.autore_originale} sentAt={message.inoltro.inviato_originale_il}
+                            text={message.inoltro.testo_originale} comment={message.inoltro.commento} /> : <p>{message.messaggio}</p>}
                           {(attachmentsByMessage[message.id] || []).length > 0 && (
                             <div className="chat-attachments">
                               {(attachmentsByMessage[message.id] || []).map((attachment) => (
@@ -809,6 +830,8 @@ function Messages() {
                           )}
                           <span className="chat-message-meta">
                             {formatTime(message.created_at)}
+                            {canWriteMessages && <button type="button" className="chat-message-forward" title="Inoltra messaggio"
+                              onClick={() => { setChatNotice(""); setForwardMessage(message); }}><Forward size={14} />Inoltra</button>}
                             {mine && <span className={`chat-read-check${otherReadTimes.length && otherReadTimes.every((readAt) => new Date(readAt) >= new Date(message.created_at)) ? " read" : ""}`} title={otherReadTimes.length && otherReadTimes.every((readAt) => new Date(readAt) >= new Date(message.created_at)) ? "Letto" : "Consegnato"}>
                               {otherReadTimes.length && otherReadTimes.every((readAt) => new Date(readAt) >= new Date(message.created_at)) ? "✓✓" : "✓"}
                             </span>}
@@ -867,6 +890,10 @@ function Messages() {
         </section>
       </div>
 
+      {forwardMessage && <ForwardMessageDialog key={forwardMessage.id} message={forwardMessage}
+        attachments={attachmentsByMessage[forwardMessage.id] || []} conversations={conversations}
+        writableIds={allowedConversationIds} users={utenti} actor={directoryActor}
+        onClose={() => setForwardMessage(null)} onForward={forwardSelectedMessage} />}
     </div>
   );
 }

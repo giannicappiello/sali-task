@@ -21,7 +21,7 @@ const order = {
   addebito_spedizione: 10,
 };
 const lines = [
-  { codice_articolo: "IT001", ean: "0123456789012", quantita: 2, prezzo_netto: 2.79 },
+  { id: "line-1", codice_articolo: "IT001", ean: "0123456789012", quantita: 2, prezzo_netto: 2.79 },
   { riga_spedizione: true, quantita: 1, prezzo_netto: 10 },
 ];
 const address = { address_id: 32, address: "VIA ROMA", num_civico: "61 A", city: "ROMA", provincia: "RM", cap: "00101" };
@@ -236,7 +236,12 @@ for (const [orderId, expectedState] of [
     const calls = [];
     const fetchImpl = simulatedMyPharma((body) => {
       calls.push(body);
-      if (calls.length === 1) return Response.json({ status: "OK", order_id: "2026.8003" });
+      if (calls.length === 1) {
+        const righe = [{ id: "line-1", quantita: 1, ean: "0123456789012", prezzo_netto: 2.79 }];
+        assert.deepEqual(job.ripartizione_pdf.principale, { righe, trasporto: 10 });
+        assert.deepEqual(job.ripartizione_pdf.stralcio, { righe, trasporto: 0 });
+        return Response.json({ status: "OK", order_id: "2026.8003" });
+      }
       assert.equal(job.mypharma_order_id, "2026.8003");
       assert.equal(job.stato_principale, "inviato");
       return orderId ? Response.json({ status: "OK", order_id: orderId }) : Response.json({ status: "error", error: "Errore inserimento ordine" });

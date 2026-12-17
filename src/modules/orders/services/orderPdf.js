@@ -2,6 +2,7 @@ import { displayDate } from '../../../lib/displayDate.js';
 import { SALI_LOGO_DATA_URL } from "./saliLogo.js";
 import { jsPDF } from "jspdf";
 import { calculateOrderEconomics } from "./orderEconomics.js";
+import { mexalSnapshotLines, myPharmaPdfLines } from "./orderDocumentPdfLines.js";
 
 async function composeWorkspacePdf(input) {
   const service = await import("../../../services/companyDocuments.js");
@@ -76,7 +77,7 @@ export function getMexalDocuments(order = {}) {
 }
 
 export function formatMexalDocumentNumber(document) {
-  return `${document.type} ${document.serie}/${document.numero}`;
+  return `${document.type} ${document.serie ? `${document.serie}/` : ""}${document.numero}`;
 }
 
 export function buildOrderPdfModel(order, lines) {
@@ -422,9 +423,15 @@ export function createZipArchive(files) {
   return output;
 }
 
-export async function createMexalDocumentPdfFiles(order, lines) {
+export async function createMexalDocumentPdfFiles(order, lines, { selectedDocument } = {}) {
   const documents = getMexalDocuments(order);
-  const targets = documents.length ? documents : [null];
+  const selected = selectedDocument && documents.find((document) => document.type === selectedDocument.tipo_documento
+    && document.serie === String(selectedDocument.serie) && document.numero === String(selectedDocument.numero));
+  if (selectedDocument && !selected) throw new Error("Documento Mexal non disponibile.");
+  if (selected && !selectedDocument.righe?.length && documents.filter(({ type }) => type === selected.type).length > 1) {
+    throw new Error("Le righe del documento selezionato non sono disponibili.");
+  }
+  const targets = selected ? [selected] : documents.length ? documents : [null];
   const shippingDocument = ["OCT", "OCM", "OCX", "OCI"].find((kind) => lines.some((line) => !line.riga_spedizione &&
     (kind === "OCT" ? documents.some((document) => document.type === "OCT") : Number(line[`quantita_${kind.toLowerCase()}`]) > 0)));
   // PH retains its Sali di Ischia heading, including drafts and split Mexal documents.
@@ -447,12 +454,17 @@ export async function createMexalDocumentPdfFiles(order, lines) {
       }
     }
     const kind = document.type;
-    const documentLines = lines.filter((line) => {
+    const documentLines = selectedDocument?.righe?.length ? mexalSnapshotLines(selectedDocument.righe, lines) : lines.filter((line) => {
       if (line.riga_spedizione) return kind === shippingDocument;
       if (kind === "OCT") return true;
       return Number(line[`quantita_${kind.toLowerCase()}`]) > 0;
-    }).map((line) => ({ ...line, quantita: kind === "OCT" || line.riga_spedizione ? line.quantita : line[`quantita_${kind.toLowerCase()}`] }));
-    const doc = await createOrderPdf(order, documentLines, { document, managedLetterhead: managedCompositionAvailable });
+    }).map((line) => {
+      const quantity = kind === "OCT" || line.riga_spedizione ? line.quantita : line[`quantita_${kind.toLowerCase()}`];
+      return { ...line, quantita: quantity, ...(selected ? { quantita_documento: quantity } : {}) };
+    });
+    if (selected && !documentLines.length) throw new Error("Nessuna riga disponibile per il documento selezionato.");
+    const pdfOrder = selected ? { ...order, spese_trasporto: null } : order;
+    const doc = await createOrderPdf(pdfOrder, documentLines, { document, managedLetterhead: managedCompositionAvailable });
     if (!managedCompositionAvailable) return { name: `ordine-${document.type}-${document.serie}-${document.numero}.pdf`, data: doc.output("arraybuffer"), headingSnapshot: null };
     try {
       const composed = await composeWorkspacePdf({
@@ -463,14 +475,14 @@ export async function createMexalDocumentPdfFiles(order, lines) {
       return { name: `ordine-${document.type}-${document.serie}-${document.numero}.pdf`, data: await composed.blob.arrayBuffer(), headingSnapshot: composed.snapshot };
     } catch (error) {
       if (!isLetterheadNotConfigured(error)) throw error;
-      const legacy = await createOrderPdf(order, documentLines, { document });
+      const legacy = await createOrderPdf(pdfOrder, documentLines, { document });
       return { name: `ordine-${document.type}-${document.serie}-${document.numero}.pdf`, data: legacy.output("arraybuffer"), headingSnapshot: null };
     }
   }));
 }
 
-export async function downloadOrderPdf(order, lines, { save = saveBlob } = {}) {
-  const files = await createMexalDocumentPdfFiles(order, lines);
+export async function downloadOrderPdf(order, lines, { save = saveBlob, selectedDocument } = {}) {
+  const files = await createMexalDocumentPdfFiles(order, lines, { selectedDocument });
   if (files.length === 1) {
     save(new Blob([files[0].data], { type: "application/pdf" }), files[0].name);
     return { type: "pdf", files };
@@ -478,4 +490,21 @@ export async function downloadOrderPdf(order, lines, { save = saveBlob } = {}) {
   const archiveName = workspaceArchiveName(order);
   save(new Blob([createZipArchive(files)], { type: "application/zip" }), archiveName);
   return { type: "zip", name: archiveName, files };
+}
+
+export async function downloadMyPharmaDocumentPdf(order, lines, { type, id, allocation, destination }, { save = saveBlob } = {}) {
+  const pdfOrder = {
+    ...order,
+    spese_trasporto: null,
+    ...(destination ? {
+      destinazione: destination,
+      indirizzo_destinazione: null,
+      cap_destinazione: null,
+      comune_destinazione: null,
+      provincia_destinazione: null,
+    } : {}),
+  };
+  const doc = await createOrderPdf(pdfOrder, myPharmaPdfLines(order, lines, allocation), { document: { type, numero: id } });
+  const safeId = String(id).replace(/[^A-Za-z0-9._-]/g, "-");
+  save(new Blob([doc.output("arraybuffer")], { type: "application/pdf" }), `ordine-mypharma-${type}-${safeId}.pdf`);
 }

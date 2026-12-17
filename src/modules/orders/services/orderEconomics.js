@@ -31,7 +31,9 @@ export function calculateOrderLineEconomics(line) {
   const prezzoListino = numeric(line.prezzo_listino ?? line.prezzo_unitario ?? line.prezzo);
   const scontoCommerciale = String(line.sconto_commerciale ?? line.sconto ?? "").trim();
   const aliquotaIva = line.iva_non_applicata ? 0 : numeric(line.aliquota_iva ?? line.iva_percentuale ?? line.iva);
-  const prezzoNettoUnitario = applySequentialDiscounts(prezzoListino, scontoCommerciale);
+  const prezzoNettoUnitario = line.prezzo_netto_documento == null
+    ? applySequentialDiscounts(prezzoListino, scontoCommerciale)
+    : numeric(line.prezzo_netto_documento);
   const imponibileRiga = roundCurrency(prezzoNettoUnitario * quantita);
   const ivaRiga = roundCurrency(imponibileRiga * aliquotaIva / 100);
   const totaleRiga = roundCurrency(imponibileRiga + ivaRiga);

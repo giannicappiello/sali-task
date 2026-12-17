@@ -1,6 +1,8 @@
 import process from "node:process";
 import { enrichOrderLinesWithBarcode } from "../../src/modules/orders/services/orderLineBarcode.js";
 import { readMyPharmaAvailability, splitMyPharmaOrder } from "./mypharma-stock-split.js";
+import { resolveMyPharmaAddress } from "./mypharma-delivery-address.js";
+import { enqueueMyPharmaAddressEmail } from "./order-email-queue.js";
 
 const api = "https://api.mypharma.it";
 const jobs = "ordini_ph_mypharma";
@@ -18,10 +20,6 @@ function normalize(value) {
   return String(value ?? "").normalize("NFD").toUpperCase().replace(/[^A-Z0-9]/g, "");
 }
 
-function normalizeStreet(value) {
-  return normalize(String(value ?? "").replace(/(?:^|[\s,])n[.°]\s*(?=\d)/gi, " "));
-}
-
 function asCents(value) {
   const amount = Number(value);
   if (!Number.isFinite(amount) || amount < 0) throw new Error("Importo MyPharma non valido.");
@@ -29,24 +27,6 @@ function asCents(value) {
 }
 
 const money = (cents) => (cents / 100).toFixed(2).replace(".", ",");
-
-export function resolveMyPharmaAddress(order, addresses) {
-  const target = order.destinazione_mexal || {};
-  const complete = [target.indirizzo, target.cap, target.localita, target.provincia].every(Boolean);
-  const matches = (addresses || []).filter((address) => {
-    const street = normalizeStreet([address.address, address.num_civico].join(" "));
-    if (!street || !address.cap || !address.city || !address.provincia) return false;
-    return complete
-      ? street === normalizeStreet(target.indirizzo) && normalize(address.cap) === normalize(target.cap)
-        && normalize(address.city) === normalize(target.localita) && normalize(address.provincia) === normalize(target.provincia)
-      : normalizeStreet([address.address, address.num_civico, address.cap, address.city, address.provincia].join(" "))
-        === normalizeStreet(order.indirizzo_spedizione);
-  });
-  if (matches.length !== 1 || !Number.isSafeInteger(Number(matches[0].address_id)) || Number(matches[0].address_id) <= 0) {
-    throw new Error("Indirizzo di consegna senza corrispondenza univoca in MyPharma.");
-  }
-  return Number(matches[0].address_id);
-}
 
 export function formatMyPharmaUserAgent({ nome, cognome }) {
   const givenNames = String(nome || "").trim().toLowerCase().split(/\s+/);
@@ -140,7 +120,7 @@ async function post(path, body, fetchImpl) {
 async function prepareOrder(db, orderId, fetchImpl, env, readAvailability) {
   const [{ data: order, error: orderError }, { data: lines, error: lineError }] = await Promise.all([
     db.from("ordini_testate")
-      .select("id,modulo_ordini,stato,confermato_at,data_ordine,numero_ordine_visualizzato,partita_iva,codice_cliente,codice_agente_mexal,destinazione_mexal,indirizzo_spedizione,totale_imponibile,addebito_spedizione,commenti")
+      .select("id,modulo_ordini,stato,confermato_at,data_ordine,numero_ordine_visualizzato,versione_conferma,partita_iva,codice_cliente,ragione_sociale_cliente,codice_agente_mexal,destinazione_mexal,indirizzo_spedizione,totale_imponibile,addebito_spedizione,commenti")
       .eq("id", orderId).single(),
     db.from("ordini_righe").select("codice_articolo,ean,quantita,prezzo_netto,riga_spedizione,riga_descrittiva")
       .eq("ordine_id", orderId).order("mexal_posizione").order("id"),
@@ -176,8 +156,9 @@ async function prepareOrder(db, orderId, fetchImpl, env, readAvailability) {
       ? "Cliente MyPharma non autorizzato per questo account."
       : "Cliente MyPharma non trovato per partita IVA.");
   }
-  const credentials = { token: login.token, id_client: id, id_address: resolveMyPharmaAddress(order, lookup.indirizzi) };
-  return { parts, credentials };
+  const { addressId, difference } = resolveMyPharmaAddress(order, lookup.indirizzi, lookup.cliente);
+  const credentials = { token: login.token, id_client: id, id_address: addressId };
+  return { parts, credentials, difference, header: order };
 }
 
 function diagnostic(result) {
@@ -212,7 +193,7 @@ async function saveJob(update) {
   if (error || !data) throw error || new Error("Esito MyPharma non registrato.");
 }
 
-async function processOrder(db, orderId, fetchImpl, env, readAvailability) {
+async function processOrder(db, orderId, fetchImpl, env, readAvailability, enqueueAddressEmail) {
   let order;
   try {
     order = await prepareOrder(db, orderId, fetchImpl, env, readAvailability);
@@ -228,6 +209,18 @@ async function processOrder(db, orderId, fetchImpl, env, readAvailability) {
     stato_stralcio: order.parts.stralcio ? "in_attesa" : null,
   }).is("stato_principale", null).is("stato_stralcio", null).is("mypharma_order_id", null).is("mypharma_ox_order_id", null));
 
+  let noticeError = null;
+  if (order.difference) {
+    try {
+      const notice = await enqueueAddressEmail({ supabase: db, order: order.header, difference: order.difference });
+      if (!notice.recipients) noticeError = "Indirizzo MyPharma diverso. Nessun backoffice PH configurato per l’avviso.";
+    } catch (error) {
+      console.error("MyPharma address notice was not queued", { orderId, code: error?.code || error?.name });
+      noticeError = "Indirizzo MyPharma diverso. Avviso al backoffice non accodato.";
+    }
+    if (noticeError) await saveJob(updateActiveJob(db, orderId, { errore: noticeError }));
+  }
+
   let previousId = null;
   for (const [kind, columns] of Object.entries(partColumns)) {
     const part = order.parts[kind];
@@ -239,7 +232,7 @@ async function processOrder(db, orderId, fetchImpl, env, readAvailability) {
       result = { stato: "da_verificare", errore: "MyPharma ha restituito lo stesso ID per l’ordine principale e lo stralcio." };
     }
     const error = result.errore
-      ? `${kind === "principale" ? "Ordine principale" : "Stralcio OX"}: ${result.errore}`
+      ? [`${kind === "principale" ? "Ordine principale" : "Stralcio OX"}: ${result.errore}`, noticeError].filter(Boolean).join(" ")
       : null;
     await saveJob(updateActiveJob(db, orderId, {
       [columns.state]: result.stato,
@@ -257,6 +250,7 @@ async function processOrder(db, orderId, fetchImpl, env, readAvailability) {
 
 export async function runMyPharmaOrderQueue(db, {
   fetchImpl = globalThis.fetch, env = process.env, limit = 8, readAvailability = readMyPharmaAvailability,
+  enqueueAddressEmail = enqueueMyPharmaAddressEmail,
 } = {}) {
   const started = Date.now();
   let processed = 0;
@@ -264,7 +258,7 @@ export async function runMyPharmaOrderQueue(db, {
     const { data: orderId, error: claimError } = await db.rpc("ordini_ph_claim_mypharma");
     if (claimError) throw claimError;
     if (!orderId) break;
-    const result = await processOrder(db, orderId, fetchImpl, env, readAvailability);
+    const result = await processOrder(db, orderId, fetchImpl, env, readAvailability, enqueueAddressEmail);
     await saveJob(updateActiveJob(db, orderId, { ...result, completato_il: new Date().toISOString() }));
     processed++;
   }

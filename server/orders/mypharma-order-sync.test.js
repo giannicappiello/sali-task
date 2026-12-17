@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildMyPharmaOrder, formatMyPharmaUserAgent, resolveMyPharmaAddress, runMyPharmaOrderQueue } from "./mypharma-order-sync.js";
+import { buildMyPharmaOrder, formatMyPharmaUserAgent, runMyPharmaOrderQueue } from "./mypharma-order-sync.js";
 import { readMyPharmaAvailability, splitMyPharmaOrder } from "./mypharma-stock-split.js";
+import { resolveMyPharmaAddress } from "./mypharma-delivery-address.js";
+import { enqueueMyPharmaAddressEmail, MYPHARMA_ADDRESS_EMAIL_EVENT } from "./order-email-queue.js";
 
 const order = {
   id: "order",
@@ -11,6 +13,8 @@ const order = {
   data_ordine: "2026-11-19",
   numero_ordine_visualizzato: "123/2026",
   partita_iva: "IT00000000001",
+  ragione_sociale_cliente: "Farmacia di prova",
+  versione_conferma: 1,
   codice_agente_mexal: "602.00068",
   destinazione_mexal: { indirizzo: "Via Roma, 61/A", cap: "00101", localita: "Roma", provincia: "RM" },
   totale_imponibile: 15.58,
@@ -42,11 +46,30 @@ test("formats the given-name initial and full surname for MyPharma", () => {
   assert.equal(formatMyPharmaUserAgent({ nome: null, cognome: "De Angelis Francesco" }), null);
 });
 
-test("requires a unique matching delivery address", () => {
-  assert.equal(resolveMyPharmaAddress(order, [address, { ...address, cap: "10100" }]), 32);
+test("uses a matching delivery address without reporting formatting differences", () => {
+  assert.deepEqual(resolveMyPharmaAddress(order, [address, { ...address, cap: "10100" }]), { addressId: 32, difference: null });
   const withCivicPrefix = { ...order, destinazione_mexal: { ...order.destinazione_mexal, indirizzo: "Via Roma, n.61/A" } };
-  assert.equal(resolveMyPharmaAddress(withCivicPrefix, [address]), 32);
-  assert.throws(() => resolveMyPharmaAddress(order, [address, { ...address, address_id: 33 }]), /univoca/);
+  assert.deepEqual(resolveMyPharmaAddress(withCivicPrefix, [address]), { addressId: 32, difference: null });
+  const withAbbreviation = { ...order, destinazione_mexal: { ...order.destinazione_mexal, indirizzo: "P.zza Roma 61/A" } };
+  assert.deepEqual(resolveMyPharmaAddress(withAbbreviation, [{ ...address, address: "Piazza Roma" }]), { addressId: 32, difference: null });
+  assert.throws(() => resolveMyPharmaAddress(order, [address, { ...address, address_id: 33 }]), /univoco/);
+});
+
+const differentAddress = { ...address, address_id: 33, address: "VIA MILANO", num_civico: "15" };
+const anotherAddress = { ...address, address_id: 34, address: "VIA TORINO", num_civico: "5" };
+
+test("selects the sole, default or uniquely matching legal delivery address in MyPharma", () => {
+  assert.deepEqual(resolveMyPharmaAddress(order, [differentAddress]), {
+    addressId: 33, difference: { workspaceAddress: "Via Roma, 61/A, 00101 Roma RM", myPharmaAddress: "VIA MILANO 15, 00101 ROMA RM" },
+  });
+  const legal = {
+    client_address_sede_legale: "Via Milano", client_num_civico_sede_legale: "15",
+    client_cap_sede_legale: "00101", client_city_sede_legale: "Roma", client_provincia_sede_legale: "RM",
+  };
+  assert.equal(resolveMyPharmaAddress(order, [differentAddress, { ...anotherAddress, is_default: true }], legal).addressId, 34);
+  assert.equal(resolveMyPharmaAddress(order, [differentAddress, anotherAddress], legal).addressId, 33);
+  assert.throws(() => resolveMyPharmaAddress(order, [differentAddress, anotherAddress]), /univoco/);
+  assert.throws(() => resolveMyPharmaAddress(order, []), /univoco/);
 });
 
 function fakeQueue(agentCode = order.codice_agente_mexal, existing = {}) {
@@ -110,12 +133,12 @@ function fakeQueue(agentCode = order.codice_agente_mexal, existing = {}) {
   return { db, job, updates };
 }
 
-function simulatedMyPharma(createOrder) {
+function simulatedMyPharma(createOrder, addresses = [address]) {
   return async (url, options) => {
     const path = new URL(url).pathname;
     if (path === "/user/logIn") return Response.json({ token: "test" });
     if (path === "/external/viewClient") {
-      return Response.json({ status: "OK", cliente: { client_id: 22, client_partita_iva: "00000000001" }, indirizzi: [address] });
+      return Response.json({ status: "OK", cliente: { client_id: 22, client_partita_iva: "00000000001" }, indirizzi: addresses });
     }
     assert.equal(path, "/external/createOrder");
     return createOrder(JSON.parse(options.body));
@@ -248,4 +271,53 @@ test("a previously sent part blocks rebasing the delivery and sending it again",
   const fetchImpl = simulatedMyPharma(() => { dispatches++; return Response.json({ status: "OK", order_id: "2026.8004" }); });
   await assert.rejects(runMyPharmaOrderQueue(db, { fetchImpl, env, readAvailability: availability(1) }), /Esito MyPharma non registrato/);
   assert.equal(dispatches, 0);
+});
+
+test("uses the MyPharma address for both parts and queues one notice", async () => {
+  const { db, job } = fakeQueue();
+  const calls = [];
+  const notices = [];
+  const fetchImpl = simulatedMyPharma((body) => {
+    calls.push(body);
+    return Response.json({ status: "OK", order_id: `2026.800${calls.length}` });
+  }, [differentAddress]);
+  const enqueueAddressEmail = async (notice) => { notices.push(notice); return { recipients: 2 }; };
+  const options = { fetchImpl, env, readAvailability: availability(1), enqueueAddressEmail };
+  await runMyPharmaOrderQueue(db, options);
+  await runMyPharmaOrderQueue(db, options);
+  assert.equal(job.stato, "inviato");
+  assert.deepEqual(calls.map((body) => body.id_address), [33, 33]);
+  assert.equal(notices.length, 1);
+  assert.equal(notices[0].order.numero_ordine_visualizzato, "123/2026");
+  assert.match(notices[0].difference.myPharmaAddress, /VIA MILANO 15/);
+});
+
+test("missing backoffice recipients do not prevent the order from being sent", async () => {
+  const { db, job } = fakeQueue();
+  const fetchImpl = simulatedMyPharma(() => Response.json({ status: "OK", order_id: "2026.8001" }), [differentAddress]);
+  await runMyPharmaOrderQueue(db, { fetchImpl, env, readAvailability: availability(2), enqueueAddressEmail: async () => ({ recipients: 0 }) });
+  assert.equal(job.stato, "inviato");
+  assert.match(job.errore, /Nessun backoffice PH/);
+});
+
+test("the address email uses distinct PH backoffice recipients and the order email deduplication key", async () => {
+  let queued;
+  const supabase = { from(table) {
+    if (table === "ordini_moduli_configurazione") {
+      return { select: () => ({ eq: () => ({ maybeSingle: async () => ({
+        data: { backoffice_1_email: "Shared@example.com", backoffice_2_email: "shared@example.com" },
+      }) }) }) };
+    }
+    assert.equal(table, "ordini_email_invio");
+    return { async upsert(rows, options) { queued = { rows, options }; return {}; } };
+  } };
+  const difference = { workspaceAddress: "Via Roma 61/A", myPharmaAddress: "Via Milano 15" };
+  assert.deepEqual(await enqueueMyPharmaAddressEmail({ supabase, order, difference, dispatch: async () => {} }), { recipients: 1 });
+  assert.equal(queued.rows.length, 1);
+  assert.equal(queued.rows[0].destinatario, "shared@example.com");
+  assert.equal(queued.rows[0].evento, MYPHARMA_ADDRESS_EMAIL_EVENT);
+  assert.equal(queued.rows[0].versione_conferma, 1);
+  assert.match(queued.rows[0].corpo, /Via Roma 61\/A/);
+  assert.match(queued.rows[0].corpo, /Via Milano 15/);
+  assert.equal(queued.options.ignoreDuplicates, true);
 });

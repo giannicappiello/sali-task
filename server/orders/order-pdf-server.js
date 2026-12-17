@@ -31,7 +31,13 @@ export async function createOrderPdfAttachments({ order, lines, documents }) {
   }));
 }
 
-export async function loadOrderPdfEmailData({ supabase, orderId }) {
+export async function loadOrderPdfEmailData({ supabase, orderId, includeAttachments = true }) {
+  if (!includeAttachments) {
+    const { data: order, error } = await supabase.from("ordini_testate")
+      .select("id,numero_ordine_visualizzato,numero_ordine").eq("id", orderId).single();
+    if (error) throw error;
+    return { order, attachments: [] };
+  }
   const [
     { data: order, error: orderError },
     { data: lines, error: linesError },

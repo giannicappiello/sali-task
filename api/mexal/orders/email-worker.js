@@ -4,6 +4,7 @@ import {Buffer} from 'node:buffer';
 import process from 'node:process';
 import { createClient } from "@supabase/supabase-js";
 import { loadOrderPdfEmailData } from "../../../server/orders/order-pdf-server.js";
+import { MYPHARMA_ADDRESS_EMAIL_EVENT } from "../../../server/orders/order-email-queue.js";
 import { claimShipmentForHttpWorker, updateShipmentEmail } from '../../../server/shipment-email-worker.js';
 import {claimCommercialEmail,commercialWorkerAction} from '../../../server/reports/commercial-worker.js';
 import {claimMarginEmail,marginWorkerAction} from '../../../server/reports/margin-service.js';
@@ -122,6 +123,7 @@ return async function handler(req, res) {
         const { order, attachments } = await loadOrderPdfEmailData({
           supabase,
           orderId: email.ordine_id,
+          includeAttachments: email.evento !== MYPHARMA_ADDRESS_EMAIL_EVENT,
         });
         return res.status(200).json({
           status: "claimed",

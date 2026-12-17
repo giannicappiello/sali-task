@@ -1,5 +1,6 @@
 import { isPermanentSmtpError } from "../email/smtp-client.js";
 import { loadOrderPdfEmailData } from "./order-pdf-server.js";
+import { MYPHARMA_ADDRESS_EMAIL_EVENT } from "./order-email-queue.js";
 
 export const ORDER_EMAIL_LEASE_SECONDS = 300;
 
@@ -68,6 +69,7 @@ export async function processNextOrderEmailJob({
     const { order, attachments } = await loadEmailData({
       supabase,
       orderId: claimedEmail.ordine_id,
+      includeAttachments: claimedEmail.evento !== MYPHARMA_ADDRESS_EMAIL_EVENT,
     });
     const orderReference = String(
       order.numero_ordine_visualizzato || order.numero_ordine || order.id,

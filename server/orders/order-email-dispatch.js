@@ -2,7 +2,7 @@ function value(name) {
   return String(globalThis.process?.env?.[name] || "").trim();
 }
 
-export async function triggerArubaOrderEmailWorker({ fetchImpl = fetch } = {}) {
+export async function triggerArubaOrderEmailWorker({ fetchImpl = fetch, timeoutMs = 300_000 } = {}) {
   const url = value("ARUBA_EMAIL_WORKER_URL");
   const secret = value("ARUBA_EMAIL_WORKER_SECRET");
   if (!url || !secret) return { status: "not_configured" };
@@ -15,7 +15,7 @@ export async function triggerArubaOrderEmailWorker({ fetchImpl = fetch } = {}) {
         "X-Progre-Worker-Secret": secret,
       },
       body: JSON.stringify({ action: "run", source: "workspace" }),
-      signal: AbortSignal.timeout(300000),
+      signal: AbortSignal.timeout(timeoutMs),
     });
     const payload = await response.json().catch(() => ({}));
     if (!response.ok) {

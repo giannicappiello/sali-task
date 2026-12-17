@@ -10,6 +10,7 @@ function text(value) {
 }
 
 export const ORDER_CONFIRMATION_EMAIL_EVENT = "order_confirmed";
+export const MYPHARMA_ADDRESS_EMAIL_EVENT = "mypharma_address_mismatch";
 export const MEXAL_EMAIL_GRACE_MS = 15 * 60 * 1000;
 
 export function normalizeOrderEmail(value) {
@@ -44,6 +45,41 @@ export function buildConfiguredOrderEmailRecipients({
     if (email && !recipients.has(email)) recipients.set(email, { ...candidate, email });
   }
   return [...recipients.values()];
+}
+
+export async function enqueueMyPharmaAddressEmail({
+  supabase, order, difference, dispatch = triggerArubaOrderEmailWorker,
+}) {
+  const { data: moduleConfig, error: configError } = await supabase.from("ordini_moduli_configurazione")
+    .select("backoffice_1_email,backoffice_2_email").eq("modulo_ordini", "ph").maybeSingle();
+  if (configError) throw configError;
+  const recipients = buildConfiguredOrderEmailRecipients({ moduleConfig });
+  if (!recipients.length) return { recipients: 0 };
+  const reference = text(order.numero_ordine_visualizzato).replace(/[\r\n]+/g, " ");
+  const subject = `Ordine PH ${reference} · Indirizzo MyPharma diverso`;
+  const body = [
+    `Cliente: ${order.ragione_sociale_cliente || order.codice_cliente}`,
+    `Ordine Workspace: ${reference}`,
+    "",
+    `Indirizzo richiesto in Workspace: ${difference.workspaceAddress || "Non indicato"}`,
+    `Indirizzo MyPharma selezionato per l’invio: ${difference.myPharmaAddress}`,
+  ].join("\n");
+  const rows = recipients.map((recipient) => ({
+    ordine_id: order.id,
+    evento: MYPHARMA_ADDRESS_EMAIL_EVENT,
+    versione_conferma: Number(order.versione_conferma || 0),
+    tipo_destinatario: recipient.type,
+    destinatario: recipient.email,
+    oggetto: subject,
+    corpo: body,
+  }));
+  const { error } = await supabase.from("ordini_email_invio").upsert(rows, {
+    onConflict: "ordine_id,evento,destinatario,versione_conferma",
+    ignoreDuplicates: true,
+  });
+  if (error) throw error;
+  await dispatch({ timeoutMs: 8_000 });
+  return { recipients: recipients.length };
 }
 
 export function buildOrderEmailQueueRows({

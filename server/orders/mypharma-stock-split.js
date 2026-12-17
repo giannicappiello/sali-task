@@ -42,6 +42,7 @@ export function splitMyPharmaOrder(payload, codes, availableByCode) {
   const remaining = new Map(availableByCode);
   const main = [];
   const backorder = [];
+  const indexes = { principale: [], stralcio: [] };
 
   for (const [index, product] of payload.prodotti.entries()) {
     const code = codes[index];
@@ -51,8 +52,14 @@ export function splitMyPharmaOrder(payload, codes, availableByCode) {
     const assigned = Math.min(quantity, Math.max(0, available));
     const shortage = subtractQuantity(quantity, assigned);
     remaining.set(code, subtractQuantity(Math.max(0, available), assigned));
-    if (assigned > 0) main.push({ ...product, ordered_quantity: assigned });
-    if (shortage > 0) backorder.push({ ...product, ordered_quantity: shortage });
+    if (assigned > 0) {
+      main.push({ ...product, ordered_quantity: assigned });
+      indexes.principale.push(index);
+    }
+    if (shortage > 0) {
+      backorder.push({ ...product, ordered_quantity: shortage });
+      indexes.stralcio.push(index);
+    }
   }
 
   if (productTotal(main) + productTotal(backorder) !== productTotal(payload.prodotti)) {
@@ -60,6 +67,7 @@ export function splitMyPharmaOrder(payload, codes, availableByCode) {
   }
   const { spese_trasporto, ...order } = payload;
   return {
+    indexes,
     principale: main.length ? { ...payload, prodotti: main } : null,
     stralcio: backorder.length ? {
       ...order,

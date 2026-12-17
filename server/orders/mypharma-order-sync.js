@@ -122,7 +122,7 @@ async function prepareOrder(db, orderId, fetchImpl, env, readAvailability) {
     db.from("ordini_testate")
       .select("id,modulo_ordini,stato,confermato_at,data_ordine,numero_ordine_visualizzato,versione_conferma,partita_iva,codice_cliente,ragione_sociale_cliente,codice_agente_mexal,destinazione_mexal,indirizzo_spedizione,totale_imponibile,addebito_spedizione,commenti")
       .eq("id", orderId).single(),
-    db.from("ordini_righe").select("codice_articolo,ean,quantita,prezzo_netto,riga_spedizione,riga_descrittiva")
+    db.from("ordini_righe").select("id,codice_articolo,ean,quantita,prezzo_netto,riga_spedizione,riga_descrittiva")
       .eq("ordine_id", orderId).order("mexal_posizione").order("id"),
   ]);
   if (orderError || lineError) throw new Error("Impossibile leggere l’ordine confermato in Workspace.");
@@ -142,10 +142,11 @@ async function prepareOrder(db, orderId, fetchImpl, env, readAvailability) {
     loadMyPharmaUserAgent(db, order.codice_agente_mexal),
   ]);
   const payload = buildMyPharmaOrder(order, enriched, userAgent);
-  const codes = orderProductLines(enriched).map((line) => String(line.codice_articolo || "").trim().toUpperCase());
+  const productLines = orderProductLines(enriched);
+  const codes = productLines.map((line) => String(line.codice_articolo || "").trim().toUpperCase());
   if (codes.some((code) => !code)) throw new Error("Codice articolo Mexal mancante nelle righe MyPharma.");
   if (!env.MYPHARMA_USERNAME?.trim() || !env.MYPHARMA_PASSWORD) throw new Error("Credenziali MyPharma non configurate.");
-  const parts = splitMyPharmaOrder(payload, codes, await readAvailability(codes));
+  const { indexes, ...parts } = splitMyPharmaOrder(payload, codes, await readAvailability(codes));
   const login = await post("/user/logIn", { user: env.MYPHARMA_USERNAME.trim(), password: env.MYPHARMA_PASSWORD }, fetchImpl);
   if (typeof login.token !== "string" || !login.token.trim()) throw new Error("Autenticazione MyPharma non riuscita.");
   const lookup = await post("/external/viewClient", { token: login.token, client_partita_iva: vat }, fetchImpl);
@@ -158,7 +159,22 @@ async function prepareOrder(db, orderId, fetchImpl, env, readAvailability) {
   }
   const { addressId, difference } = resolveMyPharmaAddress(order, lookup.indirizzi, lookup.cliente);
   const credentials = { token: login.token, id_client: id, id_address: addressId };
-  return { parts, credentials, difference, header: order };
+  const pdfAllocation = {
+    destinazione: difference?.myPharmaAddress,
+    ...Object.fromEntries(Object.entries(parts).filter(([, part]) => part).map(([key, part]) => [
+      key,
+      {
+        righe: part.prodotti.map((product, index) => ({
+          id: productLines[indexes[key][index]].id,
+          quantita: product.ordered_quantity,
+          ean: product.product_code,
+          prezzo_netto: Number(product.product_price.replace(",", ".")),
+        })),
+        trasporto: Number((part.spese_trasporto || "0").replace(",", ".")),
+      },
+    ])),
+  };
+  return { parts, credentials, difference, pdfAllocation, header: order };
 }
 
 function diagnostic(result) {
@@ -207,6 +223,7 @@ async function processOrder(db, orderId, fetchImpl, env, readAvailability, enque
   await saveJob(updateActiveJob(db, orderId, {
     stato_principale: order.parts.principale ? "in_attesa" : null,
     stato_stralcio: order.parts.stralcio ? "in_attesa" : null,
+    ripartizione_pdf: order.pdfAllocation,
   }).is("stato_principale", null).is("stato_stralcio", null).is("mypharma_order_id", null).is("mypharma_ox_order_id", null));
 
   let noticeError = null;

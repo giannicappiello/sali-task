@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { jsPDF } from "jspdf";
-import { buildOrderPdfModel, createMexalDocumentPdfFiles, createOrderPdf, createZipArchive, downloadOrderPdf, fitTextInCell, formatMexalDocumentNumber, getMexalDocuments, isLetterheadNotConfigured } from "../src/modules/orders/services/orderPdf.js";
+import { buildOrderPdfModel, createMexalDocumentPdfFiles, createOrderPdf, createZipArchive, downloadMyPharmaDocumentPdf, downloadOrderPdf, fitTextInCell, formatMexalDocumentNumber, getMexalDocuments, isLetterheadNotConfigured } from "../src/modules/orders/services/orderPdf.js";
 import { enrichOrderLinesWithBarcode } from "../src/modules/orders/services/orderLineBarcode.js";
 
 test("il modello PDF usa il motore economico condiviso per quindici righe", () => {
@@ -123,6 +123,58 @@ test("i documenti OCM e OCX mantengono serie e numero distinti", async () => {
     assert.match(output, new RegExp(formatMexalDocumentNumber(document)));
     assert.doesNotMatch(output, /PREZZO\) Tj\n\(OC[MXI]/);
   }
+});
+
+test("PR scarica il singolo PDF usando le quantità del documento Mexal selezionato", async () => {
+  const ocm = { tipo_documento: "OCM", serie: 1, numero: 101, righe: [
+    { ordine_riga_id: "a", codice_articolo: "OCMSOLO", quantita: 3, prezzo: 8, sconto: "20" },
+  ] };
+  const ocx = { tipo_documento: "OCX", serie: 1, numero: 102, righe: [
+    { ordine_riga_id: "b", codice_articolo: "OCXSOLO", quantita: 2, prezzo: 9, sconto: "10" },
+  ] };
+  const order = { modulo_ordini: "prof", mexal_documents: [ocm, ocx] };
+  const lines = [
+    { id: "a", quantita: 9, quantita_ocm: 9, prezzo_listino: 10 },
+    { id: "b", quantita: 9, quantita_ocx: 9, prezzo_listino: 10 },
+  ];
+  for (const [selectedDocument, own, other, total] of [[ocm, /OCMSOLO/, /OCXSOLO/, /24,00/], [ocx, /OCXSOLO/, /OCMSOLO/, /18,00/]]) {
+    const downloads = [];
+    const result = await downloadOrderPdf(order, lines, { selectedDocument, save: (blob, name) => downloads.push([blob, name]) });
+    assert.equal(result.type, "pdf");
+    assert.equal(downloads.length, 1);
+    assert.equal(downloads[0][1], `ordine-${selectedDocument.tipo_documento}-1-${selectedDocument.numero}.pdf`);
+    const pdf = await downloads[0][0].text();
+    assert.match(pdf, own);
+    assert.doesNotMatch(pdf, other);
+    assert.match(pdf, total);
+  }
+});
+
+test("PH scarica i documenti MyPharma con prezzi, quantità e trasporto trasmessi", async () => {
+  const order = { modulo_ordini: "ph", numero_ordine_visualizzato: "123/2026", addebito_spedizione: 7 };
+  const lines = [
+    { id: "a", codice_articolo: "PH-PRINCIPALE", quantita: 10, prezzo_listino: 10, aliquota_iva: 22 },
+    { id: "b", codice_articolo: "PH-STRALCIO", quantita: 8, prezzo_listino: 9, aliquota_iva: 22 },
+    { riga_spedizione: true, imponibile_riga: 7, iva_riga: 1.54, totale_riga: 8.54 },
+  ];
+  const parts = [
+    { type: "OCM", id: "2026.301", allocation: { righe: [{ id: "a", quantita: 2, ean: "8050000000001", prezzo_netto: 4 }], trasporto: 7 } },
+    { type: "OCX", id: "2026.302", allocation: { righe: [{ id: "b", quantita: 3, ean: "8050000000002", prezzo_netto: 2 }], trasporto: 0 } },
+  ];
+  const downloads = [];
+  for (const part of parts) {
+    await downloadMyPharmaDocumentPdf(order, lines, part, { save: (blob, name) => downloads.push([blob, name]) });
+  }
+  assert.deepEqual(downloads.map(([, name]) => name), ["ordine-mypharma-OCM-2026.301.pdf", "ordine-mypharma-OCX-2026.302.pdf"]);
+  const [main, backorder] = await Promise.all(downloads.map(([blob]) => blob.text()));
+  assert.match(main, /OCM 2026\.301/);
+  assert.match(main, /PH-PRINCIPALE[\s\S]*8050000000001/);
+  assert.doesNotMatch(main, /PH-STRALCIO/);
+  assert.match(main, /15,00/);
+  assert.match(backorder, /OCX 2026\.302/);
+  assert.match(backorder, /PH-STRALCIO[\s\S]*8050000000002/);
+  assert.doesNotMatch(backorder, /PH-PRINCIPALE|\(7,00\) Tj/);
+  assert.match(backorder, /\(6,00\) Tj/);
 });
 
 test("un solo documento scarica un PDF, più documenti un solo ZIP con tutti i PDF", async () => {

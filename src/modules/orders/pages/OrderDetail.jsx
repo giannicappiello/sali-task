@@ -10,6 +10,7 @@ import {loadCustomerDirectory,customerDisplayName} from '../services/agentNames'
 import {invoicesForMexalDocument} from '../services/orderInvoiceReconciliation';
 import OrderStatus from "../components/OrderStatus";
 import MyPharmaOrderStatus from "../components/MyPharmaOrderStatus.jsx";
+import OrderDocumentDownload from "../components/OrderDocumentDownload.jsx";
 import { useEffect, useState } from "react";
 import { ArrowLeft, Download, Edit3, OctagonX, RefreshCw, Send, Trash2 } from "lucide-react";
 import { Link, useNavigate, useParams } from "react-router-dom";
@@ -298,7 +299,6 @@ export default function OrderDetail() {
         <div><span>Agente</span><strong>{agentName || "-"}</strong></div>
         <div><span>Pagamento</span><strong>{order.descrizione_pagamento || order.codice_pagamento || "-"}</strong></div>
         <div><span>Stato</span><OrderStatus order={order} basePath={basePath} /></div>
-        {moduleCode === "ph" && !isDraft && <MyPharmaOrderStatus key={orderId} orderId={orderId} />}
         {moduleCode !== "ph" && <div><span>Ultimo tentativo</span><strong>{order.ultimo_tentativo_sync ? displayDate(order.ultimo_tentativo_sync, true) : "-"}</strong></div>}
         {moduleCode !== "ph" && (privateOrder ? ["OCT"] : ["OCM", "OCX", "OCI"]).map((kind) => {
           const document = order.mexal_documents?.find((item) => item.tipo_documento === kind);
@@ -310,36 +310,50 @@ export default function OrderDetail() {
         <div><span>Totale documento</span><strong>{money(order.totale_documento ?? order.totale)}</strong></div>
       </section>
 
+      {moduleCode === "ph" && !isDraft && <MyPharmaOrderStatus key={orderId} order={order} lines={lines} />}
+
       {moduleCode !== "ph" && order.mexal_documents?.length > 0 && <section className="orders-panel">
         <h3>Documenti ordine Mexal</h3>
         <p>{privateOrder ? "Il documento OCT contiene tutte le righe confermate nell’ordine Private." : "Ogni documento figlio contiene esclusivamente i prodotti assegnati al proprio tipo OCM, OCX o OCI."}</p>
         <div className="orders-child-documents">
-          {order.mexal_documents.map((document) => <article className="orders-child-document" key={document.id || document.tipo_documento}>
-            <div className="orders-child-document-header">
-              <div>
-                <span>{document.modulo || orderModuleDefinition(moduleCode).mexalModule}</span>
-                <h4>Ordine {document.tipo_documento}</h4>
-                <p>{`${document.serie || "-"}/${document.numero || "-"}${document.anno ? ` · ${document.anno}` : ""}`}</p>
+          {order.mexal_documents.map((document) => {
+            const invoices = invoicesForMexalDocument(document, order.linked_invoices);
+            const canDownload = moduleCode === "prof" && ["OCM", "OCX"].includes(document.tipo_documento);
+            return <article className="orders-child-document" key={document.id || document.tipo_documento}>
+              <div className="orders-child-document-header">
+                <div>
+                  <span>{document.modulo || orderModuleDefinition(moduleCode).mexalModule}</span>
+                  <h4>Ordine {document.tipo_documento}</h4>
+                  <p>{`${document.serie || "-"}/${document.numero || "-"}${document.anno ? ` · ${document.anno}` : ""}`}</p>
+                </div>
+                <div>
+                  {(canDownload || !invoices.length) && <div className="orders-child-document-status">
+                    <span className={`orders-status ${childStatusClass(document)}`}>{document.stato_operativo || "APERTO"}</span>
+                    {canDownload &&
+                      <OrderDocumentDownload type={document.tipo_documento}
+                        onDownload={() => downloadOrderPdf(order, lines, { selectedDocument: document })} />}
+                  </div>}
+                  {invoices.map((invoice) => <Link key={invoice.id} to={`${basePath}/fatture/${invoice.id}`}>
+                    {invoice.sigla} {invoice.serie}/{invoice.numero} · {displayDate(invoice.data_documento)}
+                  </Link>)}
+                  <small>{document.ultimo_sync_mexal ? `Controllato ${displayDate(document.ultimo_sync_mexal, true)}` : "Non ancora controllato"}</small>
+                </div>
               </div>
-              <div>
-                {invoicesForMexalDocument(document,order.linked_invoices).length ? invoicesForMexalDocument(document,order.linked_invoices).map(invoice=><Link key={invoice.id} style={{display:'block'}} to={`${basePath}/fatture/${invoice.id}`}>{invoice.sigla} {invoice.serie}/{invoice.numero} · {displayDate(invoice.data_documento)}</Link>) : <span className={`orders-status ${childStatusClass(document)}`}>{document.stato_operativo || "APERTO"}</span>}
-                <small>{document.ultimo_sync_mexal ? `Controllato ${displayDate(document.ultimo_sync_mexal, true)}` : "Non ancora controllato"}</small>
-              </div>
-            </div>
-            <div className="orders-table-wrap"><table className="orders-table">
-              <thead><tr><th>Codice</th><th>Descrizione</th><th>Quantità</th><th>Prezzo</th><th>Sconto</th></tr></thead>
-              <tbody>{(document.righe || []).map((line) => <tr key={line.id || `${document.tipo_documento}-${line.posizione}`}>
-                <td>{line.codice_articolo || "-"}</td>
-                <td>{line.descrizione || "-"}</td>
-                <td>{Number(line.quantita || 0).toLocaleString("it-IT")}</td>
-                <td>{money(line.prezzo)}</td>
-                <td>{line.sconto || "-"}</td>
-              </tr>)}</tbody>
-            </table></div>
-            {isAdminUser && document.modulo === "ORDINIPR" && document.tipo_documento === "OCX" &&
-              document.id && document.numero && <OcxResidualCheck document={document} />}
-            {!document.righe?.length && <p className="orders-child-document-empty">Nessun prodotto salvato per questo documento.</p>}
-          </article>)}
+              <div className="orders-table-wrap"><table className="orders-table">
+                <thead><tr><th>Codice</th><th>Descrizione</th><th>Quantità</th><th>Prezzo</th><th>Sconto</th></tr></thead>
+                <tbody>{(document.righe || []).map((line) => <tr key={line.id || `${document.tipo_documento}-${line.posizione}`}>
+                  <td>{line.codice_articolo || "-"}</td>
+                  <td>{line.descrizione || "-"}</td>
+                  <td>{Number(line.quantita || 0).toLocaleString("it-IT")}</td>
+                  <td>{money(line.prezzo)}</td>
+                  <td>{line.sconto || "-"}</td>
+                </tr>)}</tbody>
+              </table></div>
+              {isAdminUser && document.modulo === "ORDINIPR" && document.tipo_documento === "OCX" &&
+                document.id && document.numero && <OcxResidualCheck document={document} />}
+              {!document.righe?.length && <p className="orders-child-document-empty">Nessun prodotto salvato per questo documento.</p>}
+            </article>;
+          })}
         </div>
       </section>}
 

@@ -28,9 +28,21 @@
 
 .orders-child-document-header p,
 .orders-child-document-header small,
-.orders-child-document-header span:first-child {
+.orders-child-document-header > div:first-child > span {
   margin: 0;
   color: #64748b;
+}
+
+.orders-child-document-status {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.orders-child-document-download small {
+  display: block;
+  margin-top: 4px;
 }
 
 .orders-child-document-header > div:last-child {

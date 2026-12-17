@@ -5,17 +5,17 @@ import { sanitizeMexalContract } from "../scripts/mexal-capture-order-contract.m
 const fulfillment = await readFile("src/modules/orders/services/orderFulfillment.js", "utf8");
 const detail = await readFile("src/modules/orders/pages/OrderDetail.jsx", "utf8");
 
-assert.match(fulfillment, /from\("ordini_documenti_mexal"\)\s*\.select\("tipo_documento,serie,numero,stato"\)\s*\.eq\("ordine_id", orderId\)\s*\.not\("numero", "is", null\)/,
+assert.match(fulfillment, /from\("ordini_documenti_mexal"\)\s*\.select\("[^"]*tipo_documento[^"]*,serie,numero,[^"]*"\)\s*\.eq\("ordine_id", orderId\)\s*\.in\("tipo_documento", documentTypes\)\s*\.not\("numero", "is", null\)/,
   "il caricamento reale usa ogni riferimento Mexal persistito, anche se un vecchio stato locale non è created");
 assert.doesNotMatch(fulfillment, /\.eq\("stato", "created"\)/,
   "il PDF non scarta un documento realmente creato per un'etichetta locale di riconciliazione");
 assert.match(fulfillment, /legacyMexalDocuments[\s\S]*numero_\$\{type\.toLowerCase\(\)\}/,
   "i numeri legacy della testata restano un fallback per gli ordini già creati");
-assert.match(fulfillment, /mexal_documents: mergeMexalDocuments\(documents, order\)/,
+assert.match(fulfillment, /mexal_documents: mergeMexalDocuments\(childDocuments, order, moduleCode\)/,
   "il risultato della query e il fallback vengono collegati all'ordine passato al PDF");
-assert.match(fulfillment, /await loadCreatedMexalDocuments\(order\.id\)[\s\S]*mergeMexalDocuments\(documents, order\)/,
+assert.match(fulfillment, /await loadCreatedMexalDocuments\(order\.id, moduleCode\)[\s\S]*mergeMexalDocuments\(documents, order, moduleCode\)/,
   "il download ricarica esplicitamente i documenti prima di generare il PDF");
-assert.match(detail, /loadOrderDetail\(orderId\)[\s\S]*setOrder\(result\.order\)[\s\S]*setLines\(result\.lines\)/,
+assert.match(detail, /loadOrderDetail\(orderId, moduleCode\)[\s\S]*setOrder\(loadedOrder\)[\s\S]*setLines\(result\.lines\)/,
   "la schermata dettaglio usa l'ordine arricchito dalla query prima del download");
 
 const sanitized = sanitizeMexalContract({ cod_conto: "Cliente riservato", quantita: [[1, 8]], indirizzo: null });

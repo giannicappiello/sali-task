@@ -41,7 +41,8 @@ async function database(PGlite){
     create table ruoli_moduli(ruolo_id uuid,modulo text,livello_accesso text,unique(ruolo_id,modulo));
     create table v4_fasi_progetto(id uuid primary key default gen_random_uuid(),titolo text,descrizione text,reparto_id uuid,assegnato_a uuid,deadline date,stato text,priorita text,source_type text,source_id uuid,creato_da uuid,modificato_da uuid,completato_at timestamptz,updated_at timestamptz default now());
     create table v4_fase_reparti(fase_id uuid,reparto_id uuid);
-    create table notifiche(id uuid primary key default gen_random_uuid(),utente_id uuid,titolo text,messaggio text,tipo text,evento text,url text,task_id uuid,metadata jsonb);
+    create table tasks(id uuid primary key);
+    create table notifiche(id uuid primary key default gen_random_uuid(),utente_id uuid,titolo text,messaggio text,tipo text,evento text,url text,task_id uuid references tasks(id),metadata jsonb);
     create table notifiche_regole(codice text primary key,nome text,descrizione text,gruppo text,anticipo_minuti integer[]);
     create function workspace_screen_permission_for_user(uuid,text,text) returns boolean language sql as $$ select $1='${manager}'::uuid $$;
     insert into reparti values('${department}','Magazzino',true);
@@ -50,6 +51,7 @@ async function database(PGlite){
   `);
   await sql.exec(await readFile(migration,'utf8'));
   await sql.exec(await readFile(new URL('../supabase/migrations/20261217065040_logistics_calendar_hours_capacity.sql',import.meta.url),'utf8'));
+  await sql.exec(await readFile(new URL('../supabase/migrations/20261218090953_logistics_booking_notification_link.sql',import.meta.url),'utf8'));
   return sql;
 }
 const save=async(sql,data,actor=null)=>(await sql.query('select logistics_booking_save($1::jsonb,$2::uuid) result',[JSON.stringify(data),actor])).rows[0].result;
@@ -129,7 +131,12 @@ test('database atomically books one vehicle, shares one task, notifies Paolo, ha
     const retry=await save(sql,input);assert.equal(retry.id,first.id);
     assert.equal((await sql.query('select count(*)::int n from notifiche')).rows[0].n,1);
     assert.equal((await sql.query('select count(*)::int n from v4_fasi_progetto')).rows[0].n,1);
-    assert.equal((await sql.query('select utente_id from notifiche')).rows[0].utente_id,manager);
+    const notification=(await sql.query('select * from notifiche')).rows[0];
+    assert.equal(notification.utente_id,manager);
+    assert.equal(notification.task_id,null);
+    assert.equal(notification.metadata.workspace_task_id,first.task_id);
+    assert.equal(notification.metadata.booking_id,first.id);
+    assert.equal(notification.url,`/logistica/calendario-carico-scarico?data=${input.day}`);
     assert.equal((await sql.query('select reparto_id from v4_fase_reparti')).rows[0].reparto_id,department);
     await assert.rejects(save(sql,{...input,id:first.id,version:1},randomUUID()),/FORBIDDEN/);
     const moved=await save(sql,{...input,id:first.id,version:1,slot:'10:00'},manager);

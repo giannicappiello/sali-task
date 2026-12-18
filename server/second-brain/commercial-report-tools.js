@@ -1,3 +1,5 @@
+import { commercialProductCheckpoint, commercialProductCheckpointsEnabled } from '../reports/commercial-product-checkpoint.js';
+import { commercialProfInvoiceCheckpoint, commercialProfInvoiceCheckpointsEnabled } from '../reports/commercial-prof-invoice-checkpoint.js';
 import { objectSchema,uuidSchema } from './schema.js';
 import { canReadModule } from '../ai/operational-read.js';
 import { AGENTS,must,requireThat } from '../reports/commercial-policy.js';
@@ -36,7 +38,7 @@ async function readLinePages(auth,rpc,args,requests) {
 
 export function commercialReportTools(auth) {
   if(!canReadModule(auth,['crm_b2b'])||auth.profile.ruoli?.amministratore_workspace!==true)return {};
-  return {
+  const tools = {
     COMMERCIAL_REPORT_PLAN:{effect:'read',description:'Legge il piano report mensile autorizzato, i 14 agenti, i contatti e lo stato dei lotti. Non attiva né invia nulla.',inputSchema:objectSchema(),execute:()=>reportPlan(auth)},
     COMMERCIAL_REPORT_TEMPLATE:{effect:'read',description:'Verifica e legge gli originali Word della skill Progre AI per il lotto mensile attivo del titolare. Passa solo batchId per manifest, SHA-256 e numero di parti; poi filename e part (da zero) per scaricare frammenti base64. Non crea report e non invia email.',inputSchema:objectSchema({batchId:uuidSchema,filename:{type:'string',enum:['Template_Modello.docx','Template_Istruzioni.docx']},part:{type:'integer',minimum:0,maximum:9}},['batchId']),execute:input=>reportTemplate(auth,input)},
     COMMERCIAL_REPORT_STATUS:{effect:'read',description:'Verifica in sola lettura lo stato del lotto mensile del titolare: PDF verificati, parti mancanti e ricevute email. Non carica, finalizza, accoda o invia. Richiede il piano attivo e il batchId autorizzato.',inputSchema:objectSchema({batchId:uuidSchema},['batchId']),execute:input=>reportStatus(auth,input)},
@@ -69,4 +71,43 @@ export function commercialReportTools(auth) {
       return {source:a.source,rpc,agent:a,from:input.from,to:input.to,rows:rows.slice(0,50),nextOffset:rows.length>50?(input.offset||0)+50:null,readAt:new Date().toISOString()};
     }},
   };
+  if (commercialProductCheckpointsEnabled()) {
+    const target = {batchId:uuidSchema,artifactKey:{type:'string',enum:AGENTS.map(a=>a.code)}};
+    const stream = {type:'string',enum:['month','year_to_date','previous_year_to_date']};
+    const run = input => commercialProductCheckpoint(auth, input, {read:tools.COMMERCIAL_REPORT_DATA.execute});
+    tools.COMMERCIAL_REPORT_PRODUCT_CHECKPOINT = {
+      effect:'read',
+      description:'Legge i cursori prodotti salvati del lotto autorizzato (progress) o rilegge una pagina già salvata (page). Non avanza, non prepara PDF e non invia.',
+      inputSchema:objectSchema({...target,action:{type:'string',enum:['progress','page']},stream,offset:offsetSchema},['batchId','artifactKey','action']),
+      execute:run,
+    };
+    tools.COMMERCIAL_REPORT_PRODUCT_ACQUIRE = {
+      effect:'preview',
+      description:'Acquisisce e salva esattamente la prossima pagina aggregata dei prodotti di un singolo report del lotto autorizzato, con dati CRM letti sotto i permessi correnti. Non genera PDF e non invia. Per riprendere dopo un esito incerto leggere prima COMMERCIAL_REPORT_PRODUCT_CHECKPOINT con action=progress.',
+      inputSchema:objectSchema({...target,stream},['batchId','artifactKey','stream']),
+      execute:input=>run({...input,action:'advance'}),
+    };
+  }
+  if (commercialProfInvoiceCheckpointsEnabled()) {
+    const scope = {
+      batchId:uuidSchema,artifactKey:{type:'string',const:'group:prof'},
+      agentCode:{type:'string',enum:AGENTS.filter(a=>a.network==='prof').map(a=>a.code)},
+      stream:{type:'string',enum:['month','year_to_date','previous_year_to_date']},productCode:productCodeSchema,
+    };
+    const required = ['batchId','artifactKey','agentCode','stream','productCode'];
+    const run = input => commercialProfInvoiceCheckpoint(auth, input, {read:tools.COMMERCIAL_REPORT_DATA.execute});
+    tools.COMMERCIAL_REPORT_PROF_INVOICE_CHECKPOINT = {
+      effect:'read',
+      description:'Per il solo consolidato group:prof legge progresso o una pagina fattura gia salvata, verificandone perimetro e SHA-256. Nessuna lettura della fonte, scrittura o invio.',
+      inputSchema:objectSchema({...scope,action:{type:'string',enum:['progress','page']},offset:offsetSchema},[...required,'action']),
+      execute:run,
+    };
+    tools.COMMERCIAL_REPORT_PROF_INVOICE_ACQUIRE = {
+      effect:'preview',
+      description:'Salva fino a tre pagine ufficiali per un agente, un prodotto e un intervallo esatto del consolidato group:prof. Il prodotto deve essere gia attestato dagli aggregati dello stesso agente e intervallo. Il prossimo cursore deriva dal checkpoint; dopo esito incerto verifica progress. Non genera o invia PDF.',
+      inputSchema:objectSchema({...scope,maxPages:{type:'integer',minimum:1,maximum:3}},required),
+      execute:input=>run({...input,action:'advance'}),
+    };
+  }
+  return tools;
 }

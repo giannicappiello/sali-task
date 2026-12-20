@@ -148,7 +148,7 @@ function App() {
               <Route path="products" element={<WorkspaceAccessGuard moduleCode="prodotti"><Products /></WorkspaceAccessGuard>} />
               <Route path="magazzino" element={<Navigate to="/magazzino-dashboard" replace />} />
               <Route path="logistica/allestisci-ordini" element={<WorkspaceAccessGuard moduleCode="allestisci_ordini" screenCode="magazzino.allestisci_ordini"><OrderPreparation /></WorkspaceAccessGuard>} />
-              <Route path="logistica/calendario-carico-scarico" element={<WorkspaceAccessGuard moduleCode="calendario_logistica" screenCode="logistica.calendario"><LogisticsCalendar /></WorkspaceAccessGuard>} />
+              <Route path="logistica/calendario-carico-scarico" element={<WorkspaceAccessGuard screenCode="logistica.calendario"><LogisticsCalendar /></WorkspaceAccessGuard>} />
               <Route path="magazzino/allestisci-ordini" element={<LegacyOrderPreparationRedirect />} />
               <Route path="magazzino-dashboard" element={<WorkspaceAccessGuard moduleCode="magazzino" screenCode="magazzino"><WarehouseDashboard /></WorkspaceAccessGuard>} />
               <Route path="anomalie/:id?" element={<WorkspaceAccessGuard moduleCode="anomalie" screenCode="anomalie.registro"><Anomalies /></WorkspaceAccessGuard>} />

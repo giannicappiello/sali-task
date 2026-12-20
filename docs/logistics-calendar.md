@@ -1,6 +1,6 @@
 # Calendario carico/scarico
 
-- Modulo autonomo `calendario_logistica`, area/menu Logistica.
+- Modulo iniziale `calendario_logistica`, area/menu Logistica. La rotta interna verifica la schermata `logistica.calendario` e segue i collegamenti modulo/schermata correnti del catalogo, consentendo di riorganizzare i moduli dalle impostazioni senza vincolare la rotta al codice iniziale.
 - Schermata interna: `/logistica/calendario-carico-scarico` (`logistica.calendario`).
 - Pagina corrieri: `/prenota-carico-scarico` (`logistica.prenotazione_pubblica`).
 - Entrambe registrate nel catalogo Menu/Moduli/Schermate; la schermata pubblica non appare nel menu interno. La sua disattivazione sospende le richieste pubbliche sul backend.

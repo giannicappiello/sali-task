@@ -44,25 +44,12 @@ export async function syncCostHistory({request,refresh,onProgress=()=>{},signal,
  return {imported,...documents};
 }
 
-// The MES frame already emits workspace:production-changed after a closure.
-// Polling covers closures performed on another station or in another browser.
-export function watchCostHistory({run,onError=()=>{},isBusy=()=>false,browser=window,page=document,timers=globalThis}) {
- let disposed=false,running=false,pending=false,controller;
- async function refresh(force=false){
-  if(disposed||page.hidden)return;
-  if(running||isBusy()){pending ||= force;return;}
-  running=true;pending=false;controller=new AbortController();
+// Opening the report starts one import. Further imports are user initiated.
+export function syncCostHistoryOnOpen({run,onError=()=>{}}) {
+ const controller=new AbortController();let disposed=false;
+ Promise.resolve().then(async()=>{
+  if(disposed)return;
   try{await run(controller.signal);}catch(error){if(!disposed&&!controller.signal.aborted)onError(error);}
-  finally{running=false;if(pending&&!disposed&&!isBusy())void refresh(true);}
- }
- const changed=()=>{void refresh(true);},normal=()=>{void refresh();};
- const interval=timers.setInterval(normal,60000);
- browser.addEventListener("workspace:production-changed",changed);
- browser.addEventListener("focus",normal);page.addEventListener("visibilitychange",normal);
- Promise.resolve().then(normal);
- return {idle:()=>{if(pending)changed();},dispose:()=>{
-  disposed=true;controller?.abort();timers.clearInterval(interval);
-  browser.removeEventListener("workspace:production-changed",changed);
-  browser.removeEventListener("focus",normal);page.removeEventListener("visibilitychange",normal);
- }};
+ });
+ return {dispose:()=>{disposed=true;controller.abort();}};
 }

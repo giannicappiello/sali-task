@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {syncCostHistory,recoverCostDocuments,watchCostHistory} from "../src/features/production-costs/history-sync.js";
+import {syncCostHistory,recoverCostDocuments,syncCostHistoryOnOpen} from "../src/features/production-costs/history-sync.js";
 import {needsOctRecovery,octRecoverySignature} from "../server/production-oct-refresh.js";
 import {action} from "../src/features/production-costs/client.js";
 
@@ -22,7 +22,7 @@ test("all MES pages and the visible list refresh finish before slow optional OC 
 test("one failed or timed out document does not discard imported data or prevent later recovery",async()=>{
  const calls=[];let refreshes=0;
  const result=await recoverCostDocuments({jobs:[{id:1,oct:true,sl:true},{id:2,oct:true},{id:3,oct:true}],refresh:async()=>{refreshes++;},request:async(op,{id},options)=>{
-  assert.equal(options.timeoutMs,90000);calls.push(op+id);
+  assert.equal(options.timeoutMs,360000);calls.push(op+id);
   if(id===1&&op==="sync-oct")throw new DOMException("timeout","TimeoutError");
   return {recovered:1,warnings:[]};
  }});
@@ -50,31 +50,29 @@ test("automatic updates import all MES pages without waiting for OC or SL recove
  assert.deepEqual(calls,["sync","visible"]);
 });
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
-function autoFixture(run,isBusy=()=>false){
- const browser=new EventTarget(),page=new EventTarget();page.hidden=false;let timer;
- const timers={setInterval(fn,ms){assert.equal(ms,60000);timer=fn;return 1;},clearInterval(){timer=null;}};
- const watcher=watchCostHistory({run,isBusy,browser,page,timers});
- return {browser,page,watcher,poll:()=>timer?.()};
-}
-test("initial load, confirmed closure events, polling and returning to the page refresh automatically",async()=>{
- let runs=0;const f=autoFixture(async()=>{runs++;});await tick();assert.equal(runs,1);
- f.browser.dispatchEvent(new Event("workspace:production-changed"));await tick();assert.equal(runs,2);
- f.poll();await tick();assert.equal(runs,3);
- f.browser.dispatchEvent(new Event("focus"));await tick();assert.equal(runs,4);
- f.page.hidden=true;f.poll();await tick();assert.equal(runs,4);
- f.page.hidden=false;f.page.dispatchEvent(new Event("visibilitychange"));await tick();assert.equal(runs,5);
- f.watcher.dispose();f.browser.dispatchEvent(new Event("workspace:production-changed"));f.poll();await tick();assert.equal(runs,5);
+test("opening imports once, without periodic, closure or focus refreshes",async t=>{
+ const originalWindow=globalThis.window,originalDocument=globalThis.document;
+ const browser=new EventTarget(),page=new EventTarget();globalThis.window=browser;globalThis.document=page;
+ t.after(()=>{globalThis.window=originalWindow;globalThis.document=originalDocument;});
+ t.mock.method(globalThis,'setInterval',()=>assert.fail('No periodic imports'));
+ let runs=0;const opening=syncCostHistoryOnOpen({run:async()=>{runs++;}});
+ await tick();assert.equal(runs,1);
+ browser.dispatchEvent(new Event('workspace:production-changed'));
+ browser.dispatchEvent(new Event('focus'));page.dispatchEvent(new Event('visibilitychange'));
+ await tick();assert.equal(runs,1);opening.dispose();
 });
-test("closure during manual recovery is queued and refreshed as soon as it becomes idle",async()=>{
- let busy=true,runs=0;const f=autoFixture(async()=>{runs++;},()=>busy);await tick();assert.equal(runs,0);
- f.browser.dispatchEvent(new Event("workspace:production-changed"));await tick();assert.equal(runs,0);
- busy=false;f.watcher.idle();await tick();assert.equal(runs,1);f.watcher.dispose();
+test("closing the screen cancels its opening import and suppresses late errors",async()=>{
+ let signal,errors=0;
+ const opening=syncCostHistoryOnOpen({run:async value=>{signal=value;await new Promise((_resolve,reject)=>value.addEventListener('abort',()=>reject(value.reason),{once:true}));},onError:()=>{errors++;}});
+ await tick();opening.dispose();await tick();assert.equal(signal.aborted,true);assert.equal(errors,0);
+ let runs=0;const cancelled=syncCostHistoryOnOpen({run:async()=>{runs++;}});cancelled.dispose();await tick();assert.equal(runs,0);
 });
-test("rapid closure notifications never overlap imports and are combined into one follow-up",async()=>{
- let runs=0,release;const f=autoFixture(async()=>{runs++;if(runs===1)await new Promise(resolve=>{release=resolve;});});await tick();
- for(let n=0;n<5;n++)f.browser.dispatchEvent(new Event("workspace:production-changed"));await tick();assert.equal(runs,1);
- release();await tick();assert.equal(runs,2);f.watcher.dispose();
+test("opening import failures remain visible to the user",async()=>{
+ const expected=new Error('MES unavailable');let failure;
+ const opening=syncCostHistoryOnOpen({run:async()=>{throw expected;},onError:error=>{failure=error;}});
+ await tick();assert.equal(failure,expected);opening.dispose();
 });
+
 test("stop reaches the actual HTTP request while preserving the existing operation contract",async()=>{
  const original=globalThis.fetch,controller=new AbortController();let submitted;
  globalThis.fetch=async(_url,options)=>{

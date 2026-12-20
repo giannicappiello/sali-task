@@ -22,7 +22,7 @@ import { matchesWorkflow } from "./workflow-status";
 import CostInfo, { RecordNotes } from "./CostInfo";
 import { costRows,displayRecord } from "./cost-display";
 import StationOvertime from "./StationOvertime";
-import {syncCostHistory,recoverCostDocuments,watchCostHistory} from "./history-sync";
+import {syncCostHistory,recoverCostDocuments,syncCostHistoryOnOpen} from "./history-sync";
 
 function Amount({value,partial,signed=false}){
  return <><span className={signed&&value!=null?(value>0?"pc-balance-positive":value<0?"pc-balance-negative":""):undefined}>{(signed?signedMoney:money)(value)}</span>{partial&&value!=null&&<small className="pc-partial">Parziale</small>}</>;
@@ -88,23 +88,22 @@ export default function ProductionCostReports(){
  const [records,setRecords]=useState([]),[canWrite,setCanWrite]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(""),[progress,setProgress]=useState("");
  const [query,setQuery]=useState(""),[from,setFrom]=useState(""),[to,setTo]=useState(""),[invoiceState,setInvoiceState]=useState(""),[machine,setMachine]=useState(""),[selected,setSelected]=useState(null);
  const syncAbort=useRef(null);
- const autoWatcher=useRef(null);
  const [autoUpdating,setAutoUpdating]=useState(false);
  const mounted=useRef(true);useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;syncAbort.current?.abort();};},[]);
  const loadSequence=useRef(0);
  const load=useCallback(async(signal)=>{const sequence=++loadSequence.current;const r=await action(token,"list",{},{signal,timeoutMs:90000});if(mounted.current&&sequence===loadSequence.current){setRecords(r.records);setCanWrite(r.canWrite);}},[token]);
  useEffect(()=>subscribeCostConfigurationChanges(()=>{if(token)load().catch(e=>{if(mounted.current)setError(e.message);});}),[token,load]);
  useEffect(()=>{
-  if(!token)return;let initial=true,active=true;
-  const watcher=watchCostHistory({isBusy:()=>Boolean(syncAbort.current),onError:e=>{if(active)setError(e.message);},run:async signal=>{
+  if(!token)return;let active=true;
+  const opening=syncCostHistoryOnOpen({onError:e=>{if(active)setError(e.message);},run:async signal=>{
    setAutoUpdating(true);
    try{
-    if(initial){await load(signal);initial=false;}
+    await load(signal);
     await syncCostHistory({request:(op,body,options)=>action(token,op,body,options),refresh:()=>load(signal),signal,recoverDocuments:false});
-    if(active){setError("");setProgress("Storico MES aggiornato automaticamente. Aggiornamento attivo a ogni chiusura e ogni minuto.");}
+    if(active){setError("");setProgress("Storico MES aggiornato all’apertura. Per aggiornare nuovamente premi “Aggiorna storico MES”.");}
    }finally{if(active)setAutoUpdating(false);}
-  }});autoWatcher.current=watcher;
-  return()=>{active=false;watcher.dispose();if(autoWatcher.current===watcher)autoWatcher.current=null;};
+  }});
+  return()=>{active=false;opening.dispose();};
  },[token,load]);
  async function runSync(onlyOct=false){
   const controller=new AbortController();syncAbort.current=controller;
@@ -116,7 +115,7 @@ export default function ProductionCostReports(){
    if(mounted.current)setProgress(`${onlyOct?"Recupero OC completato":`Storico MES aggiornato: ${result.imported} ordini`}. ${result.ocRecovered} OC e ${result.slRecovered} SL recuperati.${result.failures?` ${result.failures} recuperi documenti non riusciti; i dati MES restano disponibili.`:""}${result.warnings?` ${result.warnings} segnalazioni nei dettagli delle produzioni.`:""}`);
   }catch(e){
    if(mounted.current){if(controller.signal.aborted)setProgress("Aggiornamento interrotto. I dati MES già importati restano disponibili.");else setError(e.message);await load().catch(()=>{});}
-  }finally{if(syncAbort.current===controller)syncAbort.current=null;if(mounted.current)setBusy(false);autoWatcher.current?.idle();}
+  }finally{if(syncAbort.current===controller)syncAbort.current=null;if(mounted.current)setBusy(false);}
  }
  const sync=()=>runSync(),recoverAllOct=()=>runSync(true);
  const machines=useMemo(()=>[...new Map(records.flatMap(r=>r.phases.map(p=>[p.machineId,p.machine?.code||"Impianto "+p.machineId]))).entries()], [records]);

@@ -20,3 +20,7 @@ Eseguire inoltre ESLint sui nuovi file e `npm run build`. Le prove usano dati si
 ## Rilascio
 
 Applicare in ordine `20261216140017_logistics_loading_calendar.sql` poi `20261217065040_logistics_calendar_hours_capacity.sql` e `20261218090953_logistics_booking_notification_link.sql` prima di distribuire il codice. Verificare in lettura configurazione, catalogo, permessi degli addetti e disponibilità pubblica. Il controllo visivo mediante browser non è stato completato perché il servizio di controllo restituiva timeout.
+
+## Accesso clienti esterni
+
+`logistica.calendario` e `magazzino.allestisci_ordini` sono riservate agli utenti interni, anche in presenza di aree, moduli o eccezioni ereditati. Il controllo centrale riconosce ruoli cliente/portale e i collegamenti cliente Workspace o documentali legacy, in coerenza con le API logistiche. La pagina pubblica corrieri resta separata. La migrazione `20261220193202_logistics_staff_screen_access.sql` applica il limite alle autorizzazioni delle schermate; il frontend lo applica anche a menu e accesso diretto.

@@ -5,6 +5,7 @@ import { requiresDirectModuleGrant } from "../config/directCrmAccess";
 import { useLocation } from "react-router-dom";
 import { screenAccessAllowed, screenForPath } from "../config/workspaceScreenAccess";
 import { screenAreaCodes } from "../config/workspaceScreenAreas";
+import { internalLogisticsScreenDenied, internalLogisticsModuleDenied } from "../config/internalLogisticsAccess";
 import { accessSnapshotSignature, retainEqualAccessValue, retainAccessProfile } from "../config/workspaceAccessSnapshot";
 import {
   featureIsAvailable,
@@ -431,6 +432,7 @@ export function AuthProvider({ children }) {
 
   function hasModuleAccess(moduleCode) {
     if (!profile || profile.attivo === false) return false;
+    if (internalLogisticsModuleDenied(moduleCode, screenCatalog.links, profile, dataScope)) return false;
     if (isAdmin()) return true;
     if (moduleCode === "hr" || moduleCode === "human_resources") return moduleIsAvailable(moduleCode, moduleAccess);
     if (requiresDirectModuleGrant(moduleCode)) return moduleAccess.includes(moduleCode);
@@ -454,6 +456,7 @@ export function AuthProvider({ children }) {
   }
 
   function hasScreenAccess(screenCode, moduleCode = null) {
+    if (internalLogisticsScreenDenied(screenCode, profile, dataScope)) return false;
     if (screenCatalog.levels) return Boolean(profile && profile.attivo !== false && screenCatalog.levels[screenCode] && screenCatalog.levels[screenCode] !== "nessuno");
     const screen = screenCatalog.screens.find((item) => item.codice === screenCode);
     const modules = screenCatalog.links.filter((link) => link.schermata_codice === screenCode).map((link) => link.modulo_codice);

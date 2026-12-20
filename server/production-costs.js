@@ -1,3 +1,4 @@
+import {fillingPolicyContext} from "../src/features/production-costs/objective-policy.js";
 import { editProductionDates } from "./production-date-editor.js";
 import {recoverInvoiceIdentity} from "./production-invoice-identity.js";
 import { recoverFormulaLinks } from "./production-formula-links.js";
@@ -264,7 +265,7 @@ export async function handleProductionCosts(req,body,{readOnly=false,sessionFact
   const overrideId=!e.baseline?audit.find(a=>a.details?.configurationId)?.details.configurationId:null;
   const config=configs.find(c=>c.id===overrideId)||configs.find(c=>c.id===r.configuration_id)||configurationFor(e,configs);
   const stationContext=policy||config?.settings?.laborRules?.station?.basis==="historical_productivity"?{policy:policy?{id:policy.id,effective_from:policy.effective_from,settings:{laborHourly:policy.settings.laborHourly,laborRules:policy.settings.laborRules}}:null,history:policy?history:historiesByConfig.get(config?.id)||history}:null;
-  const fillingContext=fillingPolicy||config?.settings?.laborRules?.filling?.basis==="historical_pieces"?{policy:fillingPolicy?{id:fillingPolicy.id,effective_from:fillingPolicy.effective_from,settings:{laborHourly:fillingPolicy.settings.laborHourly,laborRules:fillingPolicy.settings.laborRules}}:null,history:fillingPolicy?fillingHistory:fillingHistoriesByConfig.get(config?.id)||fillingHistory}:null;
+  const fillingContext=fillingPolicy||config?.settings?.laborRules?.filling?.basis==="historical_pieces"?fillingPolicyContext(fillingPolicy,fillingPolicy?fillingHistory:fillingHistoriesByConfig.get(config?.id)||fillingHistory):null;
   return {...calculateRecord(e,config,latestCostAdjustment(audit),commercial,undefined,stationContext,fillingContext),audit,refreshedAt:r.refreshed_at};
  });
  const calculated=allocateBulkCosts(calc);

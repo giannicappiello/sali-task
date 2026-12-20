@@ -1,3 +1,4 @@
+import {pieceMarginSummary,pieceMarginInformation} from "./piece-margin-info.js";
 import { availableCosts } from "./available-costs.js";
 export function displayRecord(record) {
  const {values,partial}=availableCosts(record);
@@ -23,5 +24,5 @@ export function costRows(record) {
  ].map((row,i)=>{
   const keys=[["plannedMaterialCost","actualMaterialCost"],["plannedPackagingCost","actualPackagingCost"],["plannedLabor","actualLabor"],["plannedWash","actualWash"],[null,"lossCost"],["plannedTotal","actualTotal"],["plannedMargin","actualMargin"],["plannedObjective","actualObjective"],["plannedObjectiveVariance","actualObjectiveVariance"]][i];
   return {...row,...(keys[0]?{p:shown[keys[0]],pp:Boolean(shown.costPartial[keys[0]])}:{}),a:shown[keys[1]],ap:Boolean(shown.costPartial[keys[1]])};
- }).concat((r.phases||[]).some(p=>["Confezionamento","Astucciatura"].includes(p.phase))?[{name:"Margini riempimento / astucciatura",p:shown.plannedPieceMargin,a:shown.actualPieceMargin,info:"Margine per pezzo di riempimento, più quello di astucciatura quando prevista. Pezzi previsti nel preventivo e pezzi buoni finali nel consuntivo; costo medio di reparto conteggiato una sola volta nella manodopera."}]:[]).filter(row=>!row.name.startsWith("Margine (consuntivo")&&!row.name.startsWith("Margine oltre / sotto"));
+ }).concat((r.phases||[]).some(p=>["Confezionamento","Astucciatura"].includes(p.phase))?[{name:"Margini riempimento / astucciatura",p:shown.plannedPieceMargin,a:shown.actualPieceMargin,info:pieceMarginInformation(pieceMarginSummary(r)).join(" ")}]:[]).filter(row=>!row.name.startsWith("Margine (consuntivo")&&!row.name.startsWith("Margine oltre / sotto"));
 }

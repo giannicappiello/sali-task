@@ -4,6 +4,8 @@ import {calculateRecord,defaultSettings,validateSettings} from '../src/features/
 import {displayRecord,costRows} from '../src/features/production-costs/cost-display.js';
 import {privateProductionRecord} from '../src/features/production-costs/private-report.js';
 import {applyCostProposal} from '../src/features/production-costs/cost-proposals.js';
+import {fillingPolicyContext} from '../src/features/production-costs/objective-policy.js';
+import {pieceMarginSummary,pieceMarginInformation} from '../src/features/production-costs/piece-margin-info.js';
 
 const settings=()=>({...defaultSettings(),laborHourly:10,mixingOperatorsCount:2,pieceMargins:{filling:.05,cartoning:.03},machines:[{id:1,type:'Miscelatore',gainPerShift:600,washCost:0},{id:2,type:'LineaVasi',washCost:0},{id:3,type:'Astucciatrice',washCost:0}],laborRules:{filling:{basis:'historical_pieces'}}});
 const w=(id,phase,machineId,goodQuantity=900)=>({id,phase,machineId,goodQuantity,unit:phase==='Semilavorato'?'KG':'PZ',state:'Terminato',start:'2026-09-07T08:00:00',end:'2026-09-08T16:00:00',personnel:[]});
@@ -35,6 +37,29 @@ function filling(cartoning=true){
  const works=[w(2,'Confezionamento',2)];if(cartoning)works.push(w(3,'Astucciatura',3,850));
  return {id:2,date:'2026-09-07',unit:'PZ',quantity:1000,baseline:{quantity:1000,materials:[],packaging:[],operations:[{type:'Packaging',impiantoId:2,start:'2026-09-07T08:00:00',end:'2026-09-07T16:00:00',operators:2},...(cartoning?[{type:'Cartoning',impiantoId:3,start:'2026-09-08T08:00:00',end:'2026-09-08T16:00:00',operators:2}]:[])]},works};
 }
+test('active FILLING policy transmits configured margins to both standard and private reports',()=>{
+ const old={...settings(),pieceMargins:{filling:0,cartoning:0}};
+ const active={...settings(),pieceMargins:{filling:.07,cartoning:.03}};
+ const context=fillingPolicyContext({id:'current',effective_from:'2026-09-01',settings:active},fillingHistory);
+ const before=structuredClone(active);
+ const r=calculateRecord(filling(),{settings:old},{},{},undefined,null,context);
+ assert.deepEqual(r.pieceMarginRates,{filling:.07,cartoning:.03});
+ assert.equal(r.plannedPieceMargin,100);assert.equal(r.actualPieceMargin,85);
+ const publicRow=privateProductionRecord(r),summary=pieceMarginSummary(r);
+ assert.deepEqual(publicRow.pieceMargins,summary);
+ assert.equal(publicRow.pieceMargins.configuredQuantity,1000);assert.equal(publicRow.pieceMargins.goodQuantity,850);
+ assert.equal(publicRow.comparisonTotal,displayRecord(r).actualWithObjective);
+ assert.equal(JSON.stringify(publicRow).includes('laborHourly'),false);
+ assert.equal(JSON.stringify(publicRow).includes('personnel'),false);
+ const info=pieceMarginInformation(summary).join(' ');
+ assert.match(info,/1\.000 pezzi previsti/);assert.match(info,/850 pezzi buoni finali/);
+ assert.match(costRows(r).find(row=>row.name==='Margini riempimento / astucciatura').info,/85,00/);
+ assert.deepEqual(active,before);
+});
+test('a partial legacy policy context does not erase the selected configuration margins',()=>{
+ const r=calculateRecord(filling(),{settings:settings()},{},{},undefined,null,{policy:{settings:{laborHourly:10,laborRules:settings().laborRules}},history:fillingHistory});
+ assert.equal(r.plannedPieceMargin,80);assert.equal(r.actualPieceMargin,68);
+});
 test('filling plus cartoning uses one average and both margins on planned or final good pieces',()=>{
  const r=calc(filling()),shown=displayRecord(r);
  assert.equal(r.fillingUnitLabor,.16);assert.equal(r.plannedLabor,160);assert.equal(r.actualLabor,136);

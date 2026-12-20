@@ -92,7 +92,7 @@ export function calculateRecord(evidence,configuration,adjustment={},commercial=
  const historicalMode=Boolean(stationContext?.policy)||rules.station.basis==="historical_productivity";
  const history=stationContext?.history,stationSettings=stationContext?.policy?.settings||settings;
  const fillingHistoricalMode=Boolean(fillingContext?.policy)||rules.filling.basis==="historical_pieces";
- const fillingSettings=fillingContext?.policy?.settings||settings, fillingHistory=fillingContext?.history;
+ const fillingSettings=fillingContext?.policy?{...settings,...fillingContext.policy.settings,pieceMargins:fillingContext.policy.settings?.pieceMargins??settings?.pieceMargins}:settings, fillingHistory=fillingContext?.history;
  const unitLabor=fillingHistoricalMode?fillingUnitLabor(fillingHistory,fillingSettings?.laborHourly):null;
  const consumption=materialConsumptionEvidence(evidence),recoveredConsumption=consumption.recoveredRaw;
  const recoveredProducts=!evidence.productSl?.length?(evidence.historicalProductConsumption||[]).filter(x=>x.consumedAt).map(x=>({...x,unitCost:number(x.currentUnitCost)>0?Number(x.currentUnitCost):null})):[];

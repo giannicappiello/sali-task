@@ -9,3 +9,6 @@ export function stationTurnTarget(evidence,machineId,machine){
 export function pieceMarginRates(settings){
  return {filling:numeric(settings?.pieceMargins?.filling===undefined?0:settings.pieceMargins.filling),cartoning:numeric(settings?.pieceMargins?.cartoning===undefined?0:settings.pieceMargins.cartoning)};
 }
+export function fillingPolicyContext(policy,history){
+ return {policy:policy?{id:policy.id,effective_from:policy.effective_from,settings:{laborHourly:policy.settings.laborHourly,laborRules:policy.settings.laborRules,pieceMargins:policy.settings.pieceMargins}}:null,history};
+}

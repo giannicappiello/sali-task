@@ -1,3 +1,5 @@
+import PieceMarginInfo from "./PieceMarginInfo";
+import {pieceMarginSummary} from "./piece-margin-info.js";
 import { displayDate } from '../../lib/displayDate.js';
 import { useEffect, useId, useRef, useState } from "react";
 import { Info, X } from "lucide-react";
@@ -25,7 +27,7 @@ export function HistoryNotes({record:r}) {
  })}</>;
 }
 export function RecordNotes({record:r}) {
- return <><p>{r.provisional?"Consuntivo provvisorio o incompleto.":"Lavorazione conclusa con costi disponibili."} Le somme esposte includono i valori disponibili: un importo parziale non equivale a un costo definitivo. Le voci mancanti non vengono valorizzate a zero.</p>
+ return <><PieceMarginInfo data={pieceMarginSummary(r)}/><p>{r.provisional?"Consuntivo provvisorio o incompleto.":"Lavorazione conclusa con costi disponibili."} Le somme esposte includono i valori disponibili: un importo parziale non equivale a un costo definitivo. Le voci mancanti non vengono valorizzate a zero.</p>
  {r.reconstructed&&<p>Valorizzazione storica ricostruita: le quantità e i costi ultimi usati non sostituiscono prezzi storici non conservati. Gli snapshot originali restano prioritari.</p>}
- {(r.warnings||[]).map(w=><p key={w}>{w}</p>)}{(r.laborCriteria||[]).map(c=><p key={c}>{c}</p>)}<HistoryNotes record={r}/></>;
+ {[...new Set([...(r.warnings||[]),...(r.laborCriteria||[])])].map(line=><p key={line}>{line}</p>)}<HistoryNotes record={r}/></>;
 }

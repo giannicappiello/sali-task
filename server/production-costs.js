@@ -48,7 +48,7 @@ export async function handleProductionCosts(req,body,{readOnly=false,sessionFact
  if(readOnly && (body.operation||"list")!=="list")throw fail("Lettura consuntivi: operazione non consentita.",400);
  const op=body.operation||"list",isAI=["ai-propose","ai-history","ai-proposal"].includes(op),isConfig=isAI||["configuration","save-configuration","machines","station-history","filling-history"].includes(op);
  const write=isAI||["dates-read","dates-preview","dates-save","save-configuration","adjust","overtime","allocate-invoice"].includes(op);
- const privateReport=op==="private-list";
+ const privateReport=op==="private-list"||op==="private-sync";
  const session=await sessionFactory(req,op==="estimates"?"produzione.preventivi":privateReport?"produzione.consuntivi_private":isConfig?CONFIG:REPORT,write),{admin,caller,profile}=session;
  if(op==="estimates")return readProductionEstimates(session);
  if(isAI)return handleCostAI(req,body,session);
@@ -118,7 +118,7 @@ export async function handleProductionCosts(req,body,{readOnly=false,sessionFact
   check(await admin.from("production_cost_records").update({evidence,refreshed_at:new Date().toISOString()}).eq("mes_order_id",row.mes_order_id));
   return {recovered:recovery.documents.length,warnings:recovery.warnings};
  }
- if(op==="sync"){
+ if(op==="sync"||op==="private-sync"){
   // A page is atomic. The browser advances only after successful persistence;
   // repeated pages update evidence without overwriting the frozen cost revision.
   const page=Number(body.page||1);

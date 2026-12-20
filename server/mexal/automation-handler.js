@@ -43,7 +43,7 @@ import { handleWorkspaceDocumentCompose } from "../../server/company-document-co
 import { previewProductionCancellation, cancelProductionRequest, confirmProductionProposal, handleProductionEvent, previewProductionRequest } from "../../server/progremes-production-api.js";
 import { createOctOrdersRunHandler, precheckOctOrders } from "../../server/mexal/sync-oct-orders.js";
 import { handleDigitalConnectionManager } from "../../server/crm/digital-connection-manager.js";
-import { listProductionWorkbench, loadAllProductionOrders, productionWorkbenchDetail } from "../../server/workspacemes-workbench.js";
+import { listProductionWorkbench, loadAllProductionOrders, productionWorkbenchDetail, withProductionCompletionDates } from "../../server/workspacemes-workbench.js";
 import { readWorkbenchBatches } from "../../server/production-workbench-batches.js";
 import { privateWorkbenchSession } from "../../server/private-orders-workbench.js";
 import { handleProductionCosts } from "../../server/production-costs.js";
@@ -688,9 +688,14 @@ export default async function handler(req, res) {
           }));
         }
         let productionWarning = null;
-        const productionOrders = await loadAllProductionOrders(client).catch(() => {
+        let productionOrders = await loadAllProductionOrders(client).catch(() => {
           productionWarning = "Stati MES temporaneamente non disponibili. Riprova con Aggiorna.";
           return [];
+        });
+        let completionWarning = null;
+        if (!customerCodes.length) productionOrders = await withProductionCompletionDates(client, productionOrders).catch(() => {
+          completionWarning = "Date di completamento MES temporaneamente non disponibili. Riprova con Aggiorna.";
+          return productionOrders;
         });
         const workbench = await listProductionWorkbench({ admin, diagnostics: effectiveDiagnostics, productionOrders, scopedOrders: orders });
         if (customerCodes.length) {
@@ -700,7 +705,7 @@ export default async function handler(req, res) {
         }
         // The UI needs the scoped OCT rows, not raw MES orders or multi-customer history.
         return sendSuccess(res, 200, {
-          generatedAt: workbench.generatedAt, productionWarning,
+          generatedAt: workbench.generatedAt, productionWarning: productionWarning || completionWarning,
           items: workbench.items.map((item) => {
             const row = { ...item };
             delete row.productionOrders;

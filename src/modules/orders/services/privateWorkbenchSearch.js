@@ -9,8 +9,8 @@ const dateText = (value) => {
 export function privateWorkbenchMatchesSearch(row, search) {
   const haystack = normalize([
     workbenchRowSearchText(row), row.rdpNumber ? `RDP${row.rdpNumber}` : "",
-    dateText(row.orderDate), dateText(row.deliveryDate), dateText(row.plannedCompletionDate),
-    ...(row.lines || []).flatMap((line) => [line.productionStatus, line.orderedQuantity, line.fulfilledQuantity, line.residualQuantity, line.unit, dateText(line.deliveryDate)]),
+    dateText(row.orderDate), dateText(row.deliveryDate), dateText(row.plannedCompletionDate), dateText(row.completionDate),
+    ...(row.lines || []).flatMap((line) => [line.productionStatus, line.orderedQuantity, line.fulfilledQuantity, line.residualQuantity, line.unit, dateText(line.deliveryDate), dateText(line.completionDate)]),
   ].join(" "));
   return normalize(search).trim().split(/\s+/).filter(Boolean).every((word) => haystack.includes(word));
 }

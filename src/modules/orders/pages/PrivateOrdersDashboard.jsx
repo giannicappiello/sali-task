@@ -92,7 +92,7 @@ export default function PrivateOrdersDashboard() {
     {warning && <div className="private-workbench-warning" role="alert">{warning}</div>}
     {detailLoading && <p role="status">Caricamento dettaglio…</p>}
     <div className="rdp-oct-scroll" tabIndex={0} role="region" aria-label="Elenco unico OCT">
-      {customerScoped ? <CustomerOrderOverview rows={visible}/> : <div className="rdp-oct-cards">{visible.map((row) => <OctOrderCard key={row.id} row={row} selectable={false} onOpen={() => openDetail(row)} onDiagnostic={setDiagnostic}/>)}</div>}
+      {customerScoped ? <CustomerOrderOverview rows={visible}/> : <div className="rdp-oct-cards">{visible.map((row) => <OctOrderCard key={row.id} row={row} privateDashboard selectable={false} onOpen={() => openDetail(row)} onDiagnostic={setDiagnostic}/>)}</div>}
       {!loading && !error && !visible.length && <div className="rdp-empty">{search ? "Nessun OCT corrisponde alla ricerca." : "Nessun OCT disponibile nel tuo ambito autorizzato."}</div>}
     </div>
     {!customerScoped && detail && <DetailPanel key={detail.request?.id || detail.orders?.[0]?.id} detail={detail} readOnly onClose={() => setDetail(null)} onDiagnostics={setDiagnostic}/>}

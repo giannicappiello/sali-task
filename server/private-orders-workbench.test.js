@@ -130,6 +130,13 @@ test("one shared source returns the exact Workbench quantities and per-article s
   assert.equal(actual.items[0].lines[0].productionStatus, "IN PRODUZIONE");
   assert.notEqual(actual.items[0].lines[1].productionStatus, "IN PRODUZIONE");
   assert.equal(actual.items[0].lines.length, 2);
+  const completed = await listProductionWorkbench({ admin, scopedOrders: [orders[0]], productionOrders: [
+    { ...productionOrders[0], stato: "Completato", completionDate: "2026-12-18T12:00:00Z" },
+    { numeroOrdine: "RDP16-02", codiceArticolo: "FP220", stato: "Completato", completionDate: "2026-12-19T13:00:00Z" },
+  ] });
+  assert.equal(completed.items[0].completionDate, "2026-12-19T13:00:00.000Z");
+  assert.equal(completed.items[0].lines[0].completionDate, "2026-12-18T12:00:00.000Z");
+  assert.equal(completed.items[0].lines[1].completionDate, "2026-12-19T13:00:00.000Z");
 });
 test("a foreign request cannot be opened using an owned order ID", async () => {
   const admin = database({ workspace_production_requests: [{ id: "R", ordine_id: "B" }] });
@@ -228,4 +235,10 @@ test("order overviews avoid full MES response payloads and retain active and his
     assert.equal(result.history[0].rdpNumber, 17);
     assert.equal(result.history[0].sourceTimestamp, "2026-10-30T08:00:00Z");
   }
+});
+
+
+test("ricerca Dashboard Private include le date effettive di chiusura", () => {
+  assert.equal(privateWorkbenchMatchesSearch({ completionDate: "2026-12-19T13:00:00Z" }, "19/12/2026"), true);
+  assert.equal(privateWorkbenchMatchesSearch({ lines: [{ completionDate: "2026-12-18T13:00:00Z" }] }, "18/12/2026"), true);
 });

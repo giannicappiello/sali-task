@@ -181,6 +181,36 @@ export async function loadAllProductionOrders(client, pageSize = 500) {
   return items;
 }
 
+export function productionCompletionDate(orders = []) {
+  if (!orders.length || orders.some(order => !["COMPLETATO", "CHIUSO"].includes(mesOrderStatus(order.stato)) ||
+    !Number.isFinite(Date.parse(order.completionDate)))) return null;
+  return new Date(Math.max(...orders.map(order => Date.parse(order.completionDate)))).toISOString();
+}
+
+// The order endpoint exposes planned dates only. Actual closure comes from
+// terminated production phases, joined by MES order ID (never by article alone).
+export async function withProductionCompletionDates(client, orders, pageSize = 500) {
+  const completedIds = new Set(orders.filter(order => ["COMPLETATO", "CHIUSO"].includes(mesOrderStatus(order.stato))).map(order => String(order.id)));
+  if (!completedIds.size) return orders;
+  const dates = new Map();
+  let count = 0;
+  for (let page = 1; page <= 100; page += 1) {
+    const result = await client.request("production-progress", { status: "Terminato", page, pageSize });
+    const items = Array.isArray(result?.items) ? result.items : [];
+    count += items.length;
+    for (const phase of items) {
+      const id = String(phase.productionOrderId);
+      const end = Date.parse(phase.end);
+      if (completedIds.has(id) && Number.isFinite(end)) dates.set(id, Math.max(dates.get(id) ?? -Infinity, end));
+    }
+    const total = Number(result?.total);
+    if (!Number.isFinite(total) || (!items.length && count < total)) throw new Error("Lettura date di completamento MES incompleta.");
+    if (count >= total) break;
+    if (page === 100) throw new Error("Lettura date di completamento MES incompleta.");
+  }
+  return orders.map(order => ({ ...order, completionDate: dates.has(String(order.id)) ? new Date(dates.get(String(order.id))).toISOString() : null }));
+}
+
 export function rdpProductionState(request, productionOrders = [], octReference = null) {
   const progressive = Number(request?.rdp_number);
   const prefix = Number.isSafeInteger(progressive) && progressive > 0 ? `RDP${progressive}` : "";
@@ -223,7 +253,7 @@ export function rdpProductionState(request, productionOrders = [], octReference 
     : stage === "planned" ? "PIANIFICATO"
       : stage === "production" ? "IN PRODUZIONE"
         : stage === "completed" ? "COMPLETATO" : null;
-  return { stage, status, plannedCompletionDate, orders: matching };
+  return { stage, status, plannedCompletionDate, completionDate: productionCompletionDate(matching), orders: matching };
 }
 
 export function visibleWorkbenchOct(item) {
@@ -393,6 +423,8 @@ export async function listProductionWorkbench({ admin, diagnostics = [], product
         residualQuantity: Math.max(0, orderedQuantity - fulfilledQuantity),
         unit: resolveWorkbenchOctUnit(line, product),
         deliveryDate: line.data_consegna || order.data_consegna,
+        completionDate: productionCompletionDate(productionState.orders.filter(productionOrder =>
+          canonicalReference(productionOrder.codiceArticolo || productionOrder.articleCode) === canonicalReference(line.codice_articolo))),
         productionStatus: request && cancelledLineKeys.has(forecastLineKey(request.id, line.id)) ? "ANNULLATA" :
           workbenchLineProductionState(line, request, productionState, requestItem),
       };
@@ -410,6 +442,7 @@ export async function listProductionWorkbench({ admin, diagnostics = [], product
       mesDeletedAt: order.mexal_mes_eliminato_il || null,
       status: effectiveStatus || request?.workspace_status || request?.stato || order.stato || "DA_VALUTARE", stage: effectiveStage,
       plannedCompletionDate: productionState.plannedCompletionDate,
+      completionDate: productionState.completionDate,
       productionOrders: productionState.orders,
       lineCount: orderLines.length, productiveLineCount: productive.length,
       quantity: productive.reduce((total, line) => total + number(line.quantita), 0),

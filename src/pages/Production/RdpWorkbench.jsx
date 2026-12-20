@@ -72,17 +72,20 @@ function rdpProgressiveLabel(value) {
 
 function rdpLabel(request) { return rdpProgressiveLabel(request?.rdp_number) || "RdP"; }
 
-export function OctOrderCard({ row, selectable, selected, onToggle, onOpen, onDiagnostic, loadBatches }) {
+export function OctOrderCard({ row, selectable, selected, onToggle, onOpen, onDiagnostic, loadBatches, privateDashboard = false }) {
   const status = row.stage === "history" ? "Annullata" : row.stage === "production" ? "In Lavorazione" : productionStatus(row.status || (row.ready ? "—" : "BLOCCATO"));
+  const completedLabel = (label, completionDate) => privateDashboard && /^(completato|chiuso)$/i.test(label || "")
+    ? completionDate ? `Completato il ${formatDate(completionDate)}` : "Completato (data non disponibile)" : label;
+  const isRed = !row.ready && row.stage !== "history";
   const tone = row.stage === "history" ? "neutral" : (row.ready ? "green" : "red");
   const rowRdpLabel = rdpProgressiveLabel(row.rdpNumber);
   return <article className={`rdp-oct-card ${!row.ready && row.stage !== "history" ? "blocked" : ""}`}>
     <header className="rdp-oct-card-header">
       <div className="rdp-oct-identity"><div className="rdp-oct-reference"><strong>{row.label}</strong>{rowRdpLabel && <span className="rdp-oct-rdp">{rowRdpLabel}</span>}</div><span>{row.customer}</span><small className="rdp-oct-meta">Ordine: {formatDate(row.orderDate)} · Consegna: {formatDate(row.deliveryDate)} · Ultimazione pianificata: {row.plannedCompletionDate ? formatDate(row.plannedCompletionDate, true) : "Da pianificare"} · Revisione sorgente: {formatDate(row.sourceTimestamp, true)}</small></div>
       <div className="rdp-oct-actions">
-        {badge(status, tone)}
+        {badge(completedLabel(status, row.completionDate), tone)}
         {selectable && <label className="rdp-oct-select"><input type="checkbox" checked={selected} disabled={!row.ready} onChange={onToggle}/><span>{selected ? "Selezionato" : "Seleziona per RdP"}</span></label>}
-        <button type="button" className="rdp-open-card" onClick={onOpen}>Apri dettaglio<ChevronRight size={16}/></button>
+        {(!privateDashboard || isRed) && <button type="button" className="rdp-open-card" onClick={onOpen}>Apri dettaglio<ChevronRight size={16}/></button>}
       </div>
     </header>
     <div className="rdp-oct-lines" role="table" aria-label={`Righe ${row.label}`}>
@@ -94,7 +97,7 @@ export function OctOrderCard({ row, selectable, selected, onToggle, onOpen, onDi
         <span>{formatQuantity(line.residualQuantity)} {line.unit}</span>
         <span>{formatDate(line.deliveryDate)}</span>
         <span>{row.plannedCompletionDate ? formatDate(row.plannedCompletionDate, true) : "Da pianificare"}</span>
-        <span>{badge(line.productionStatus, row.ready ? "neutral" : "red")}</span>
+        <span>{badge(completedLabel(line.productionStatus, line.completionDate), row.ready ? "neutral" : "red")}</span>
       </div>)}
       {!row.lines?.length && <div className="rdp-oct-line-empty">{row.stage === "history" ? "Righe conservate nello storico della RdP." : "Nessuna riga produttiva attiva disponibile per questo OCT."}</div>}
     </div>

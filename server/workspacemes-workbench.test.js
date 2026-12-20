@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { activeOctLines, confirmedV4ProductionRequest, diagnosticBlocks, diagnosticMatchesWorkbenchLine, loadAllProductionOrders, rdpProductionState, requestStage, resolveWorkbenchOctUnit, resolveWorkbenchUnits, v2DecisionAvailability, visibleDiagnostic, workbenchBomComponent, workbenchDetailLines, workbenchLineMappingStatus, workbenchLineProductionState, workbenchOrderBelongsToCustomer } from "./workspacemes-workbench.js";
+import { activeOctLines, confirmedV4ProductionRequest, diagnosticBlocks, diagnosticMatchesWorkbenchLine, loadAllProductionOrders, withProductionCompletionDates, productionCompletionDate, rdpProductionState, requestStage, resolveWorkbenchOctUnit, resolveWorkbenchUnits, v2DecisionAvailability, visibleDiagnostic, workbenchBomComponent, workbenchDetailLines, workbenchLineMappingStatus, workbenchLineProductionState, workbenchOrderBelongsToCustomer } from "./workspacemes-workbench.js";
 
 test("il Workbench cliente riconosce esclusivamente il codice cliente associato", () => {
   assert.equal(workbenchOrderBelongsToCustomer({ codice_cliente: "501.02281" }, "501.02281"), true);
@@ -265,4 +265,48 @@ test("Apri dettaglio non avvia una sincronizzazione Mexal", async () => {
   );
   assert.match(detailCase, /productionWorkbenchDetail/);
   assert.doesNotMatch(detailCase, /syncWorkspaceV3MexalContracts|buildMexalClient/);
+});
+
+
+test("la chiusura usa l'ultima fase terminata e l'ultimo OP, non la data pianificata", async () => {
+  const orders = [
+    { id: 1, numeroOrdine: "RDP16", stato: "Completato", dataPrevistaConsegna: "2027-01-20" },
+    { id: 2, numeroOrdine: "RDP16-02", stato: "Chiuso" },
+    { id: 3, numeroOrdine: "RDP17", stato: "Pianificato" },
+  ];
+  const phases = [
+    { productionOrderId: 1, end: "2026-12-17T10:00:00Z" },
+    { productionOrderId: 99, end: "2027-01-01T10:00:00Z" },
+    { productionOrderId: 1, end: "2026-12-18T12:00:00Z" },
+    { productionOrderId: 2, end: "2026-12-19T13:00:00Z" },
+    { productionOrderId: 2, end: "non valida" },
+  ];
+  const calls = [];
+  const enriched = await withProductionCompletionDates({ request: async (resource, query) => {
+    calls.push({ resource, ...query });
+    return { total: phases.length, items: phases.slice((query.page - 1) * 2, query.page * 2) };
+  } }, orders, 2);
+  assert.deepEqual(calls.map(call => call.page), [1, 2, 3]);
+  assert.ok(calls.every(call => call.resource === "production-progress" && call.status === "Terminato"));
+  assert.equal(enriched[0].completionDate, "2026-12-18T12:00:00.000Z");
+  assert.equal(enriched[2].completionDate, null);
+  assert.equal(orders[0].completionDate, undefined);
+  const state = rdpProductionState({ rdp_number: 16 }, enriched);
+  assert.equal(state.stage, "completed");
+  assert.equal(state.completionDate, "2026-12-19T13:00:00.000Z");
+  assert.equal(state.plannedCompletionDate, "2027-01-20T00:00:00.000Z");
+  assert.equal(productionCompletionDate([enriched[0], { stato: "Completato" }]), null);
+  assert.equal(productionCompletionDate([enriched[0], enriched[2]]), null);
+  assert.equal(productionCompletionDate([]), null);
+});
+
+test("senza OP conclusi non legge inutilmente lo storico delle fasi MES", async () => {
+  const orders = [{ id: 1, stato: "InProduzione" }];
+  assert.equal(await withProductionCompletionDates({ request: () => assert.fail("lettura non necessaria") }, orders), orders);
+});
+
+test("date MES incomplete non diventano false date di completamento", async () => {
+  await assert.rejects(withProductionCompletionDates({ request: async (_resource, { page }) => ({
+    total: 2, items: page === 1 ? [{ productionOrderId: 1, end: "2026-12-17T10:00:00Z" }] : [],
+  }) }, [{ id: 1, stato: "Completato" }], 1), /incompleta/);
 });

@@ -97,7 +97,7 @@ function footerRow(headers, totals, label, doc) {
 
 export function appendReportTotals(report) {
   const groups=new Map();
-  for(const block of report.blocks.filter(block=>block.type==='table')) {
+  for(const block of report.blocks.filter(block=>block.type==='table'&&block.totalsPolicy!=='explicit')) {
     const key=block.key ?? block;
     if(!groups.has(key))groups.set(key,[]);groups.get(key).push(block);
   }
@@ -137,6 +137,7 @@ export function installTableTotals({doc=document}={}) {
       const root=activeDialogs(doc).at(-1) || doc.querySelector('.content-area,main .content,main');
       if(!root)return;
       for(const table of [...root.querySelectorAll('table')].filter(visible)){
+        if(table.closest('[data-report-total-policy="explicit"]')){table.querySelector('tfoot[data-report-totals]')?.remove();continue;}
         if(hasExistingTotals(table))continue;
         const data=tableData(table), page=sumColumns(data.headers,data.rows);
         if(!page.some(parts=>parts.length)){table.querySelector('tfoot[data-report-totals]')?.remove();continue;}

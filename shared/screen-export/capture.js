@@ -85,7 +85,7 @@ export function contentBlocks(root) {
       const sourceRows = [...node.querySelectorAll('tr')].filter(row => row.closest('table') === node);
       const rows = sourceRows.map(row => [...row.children].filter(cell => cell.matches('td,th')).flatMap(cell => [clean(textValue(cell)),...Array(Math.max(1,cell.colSpan)-1).fill('')]));
       const headerCount = node.querySelectorAll('thead tr').length || (sourceRows[0]?.querySelector('th') ? 1 : 0);
-      if (rows.length) blocks.push({ type: 'table', key: node.dataset.exportTableIndex, headers: headerCount ? tableHeaders(node) : [], rows: rows.slice(headerCount) });
+      if (rows.length) blocks.push({ type: 'table', key: node.dataset.exportTableIndex, headers: headerCount ? tableHeaders(node) : [], rows: rows.slice(headerCount), ...(node.closest('[data-report-total-policy="explicit"]')?{totalsPolicy:'explicit'}:{}) });
       return;
     }
     if (node.matches('h1,h2,h3,h4,h5,h6,p,li,dt,dd,label,figcaption') && !node.querySelector('table,h1,h2,h3,p,li')) {

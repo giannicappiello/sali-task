@@ -1,8 +1,30 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Window } from 'happy-dom';
-import { installTableTotals, registerTableSummary, registerTableTotals, sumColumns } from '../shared/screen-export/totals.js';
+import { installTableTotals, registerTableSummary, registerTableTotals, sumColumns,appendReportTotals } from '../shared/screen-export/totals.js';
+import {contentBlocks,cloneContent} from '../shared/screen-export/capture.js';
 const settle=()=>new Promise(resolve=>setTimeout(resolve,850));
+test('explicit cost popup never sums heterogeneous indicators and preserves its monetary footer on export',async()=>{
+ const win=new Window({url:'https://example.test/consuntivi'});
+ win.HTMLElement.prototype.getClientRects=function(){return [{}];};
+ win.document.body.innerHTML='<main><section role="dialog" data-report-total-policy="explicit"><table><thead><tr><th>Indicatore</th><th>Costi impostati</th><th>Costi consuntivi</th></tr></thead><tbody><tr><td>Ore</td><td>18</td><td>28,875</td></tr><tr><td>Operatori</td><td>3</td><td>3</td></tr><tr><td>Manodopera</td><td>100,00 €</td><td>80,00 €</td></tr></tbody><tfoot><tr><th>Totale costi fase</th><td>100,00 €</td><td>80,00 €</td></tr></tfoot></table><table><thead><tr><th>Fase</th><th>Ore</th></tr></thead><tbody><tr><td>FILLING</td><td>4</td></tr></tbody></table></section></main>';
+ const root=win.document.querySelector('section'),stop=installTableTotals({doc:win.document});
+ try{
+  await settle();assert.equal(root.querySelectorAll('[data-report-totals]').length,0);
+  const report={blocks:contentBlocks(cloneContent(root))};appendReportTotals(report);
+  assert.equal(report.blocks.length,2);assert.equal(report.blocks[0].totalsPolicy,'explicit');
+  assert.deepEqual(report.blocks[0].rows.at(-1),['Totale costi fase','100,00 €','80,00 €']);
+  assert.equal(report.blocks[1].rows.length,1);
+ }finally{stop();await win.happyDOM.close();}
+});
+
+test('opting an open popup into explicit totals removes an obsolete automatic footer',async()=>{
+ const f=fixture(true),stop=installTableTotals({doc:f.win.document});
+ try{await settle();assert.ok(f.table.querySelector('[data-report-totals]'));
+  f.root.setAttribute('data-report-total-policy','explicit');f.win.document.dispatchEvent(new f.win.Event('change'));
+  await settle();assert.equal(f.table.querySelector('[data-report-totals]'),null);
+ }finally{stop();await f.win.happyDOM.close();}
+});
 function fixture(dialog=false){
  const win=new Window({url:'https://example.test/ecommerce'});
  win.HTMLElement.prototype.getClientRects=function(){return [{}];};

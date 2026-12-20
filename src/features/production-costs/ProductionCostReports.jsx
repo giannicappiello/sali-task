@@ -1,3 +1,4 @@
+import CostVarianceCells from "./CostVarianceCells";
 import CostTotals,{PhaseCostRows,PhaseCostTotals} from "./CostTotals";
 import {monetaryTotal} from "./detail-cost-totals.js";
 import { productionStatus } from '../../lib/productionStatus.js';
@@ -13,8 +14,8 @@ import {currentDetailRecord} from "./detail-record";
 import { RefreshCw, Search } from "lucide-react";
 import { useAuth } from "../../contexts/AuthContext";
 import { Field, Numeric, Modal } from "./common";
-import { action, money, quantity, date,unitMoney,signedMoney,signedPercent } from "./client";
-import { costVariance, costVariancePercent } from "./cost-engine";
+import { action, money, quantity, date,unitMoney,signedMoney } from "./client";
+import { costVariance } from "./cost-engine";
 import { matchesProductionSearch } from "./search";
 import { matchesWorkflow } from "./workflow-status";
 import CostInfo, { RecordNotes } from "./CostInfo";
@@ -45,11 +46,10 @@ function CostTable({record}){
  <th>Scost. %</th><th>Valore OC<CostInfo title="Valore OC"><OctNotes record={r}/></CostInfo></th>
  <th>Fatture attribuite<CostInfo title="Fatture attribuite"><p>Valore netto delle sole righe fattura riconciliate con la produzione. Non è sommato all’OC e può riferirsi a una quantità inferiore.</p></CostInfo></th>
  <th>OC − costi consuntivi<CostInfo title="OC meno consuntivo"><OctComparisonNotes/></CostInfo></th>
- <th>Fatturato − OC</th><th>Fatturato − costi consuntivi</th></tr></thead><tbody>{rows.map(({name,p,a,pp,ap,separate,info,total,comparison})=><tr key={name} className={total?"pc-total-row":undefined}>
+ <th>Fatturato − OC</th><th>Fatturato − costi consuntivi</th></tr></thead><tbody>{rows.map(({name,p,a,pp,ap,info,total,comparison})=><tr key={name} className={total?"pc-total-row":undefined}>
  <td>{name}<CostInfo title={name}><p>{info}</p></CostInfo></td>
  <td><Amount value={p} partial={pp}/></td><td><Amount value={a} partial={ap}/></td>
- <td>{separate?"Basi quantitative distinte":<Amount value={costVariance(a,p)} partial={pp||ap} signed/>}</td>
- <td>{separate?"—":signedPercent(costVariancePercent(a,p))}</td>
+ <CostVarianceCells planned={p} actual={a} partial={pp||ap}/>
  <td>{comparison?<Amount value={r.octRevenue} partial={r.costPartial.octRevenue}/>:"—"}</td>
  <td>{comparison?<>{money(r.actualRevenue)}{invoiceReferences(r.commercial?.invoices).map(ref=><small key={ref}>{ref}</small>)}</>:"—"}</td>
  <td>{comparison?<><small className="pc-comparison-label">OC − costi impostati</small><Amount value={r.octPlannedMargin} partial={r.costPartial.plannedWithObjective} signed/><small className="pc-comparison-label">OC − costi consuntivi</small><Amount value={r.octActualMargin} partial={r.costPartial.octActualMargin} signed/></>:"—"}</td>

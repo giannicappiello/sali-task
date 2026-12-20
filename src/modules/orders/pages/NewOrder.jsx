@@ -20,6 +20,7 @@ import { buildNewOrderInsertPayload, buildWritableOrderPayload } from "../servic
 import { ORDER_CUSTOMER_COLUMNS } from "../services/orderDataSelections";
 import { loadDirectProductCatalog } from "../services/directProductCatalog";
 import { isPrivateOrderModule, orderModuleFilter } from "../services/orderModules";
+import { parseRequestedDeliveryDate, requestedDeliveryDateInput } from "../services/requestedDeliveryDate.js";
 
 import { applyOrderShipping, isShippingLine, normalizeShippingConfig } from "../services/orderShipping.js";
 
@@ -190,6 +191,7 @@ export default function NewOrder() {
   const [shippingConfig, setShippingConfig] = useState({});
   const [cartonRules, setCartonRules] = useState([]);
   const [comments, setComments] = useState("");
+  const [requestedDeliveryDate, setRequestedDeliveryDate] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -234,6 +236,7 @@ export default function NewOrder() {
       const editingCustomer = customers.find((customer) => customer.codice_cliente === existing.codice_cliente) || { codice_cliente: existing.codice_cliente, ragione_sociale: existing.ragione_sociale_cliente };
       setSelectedCustomer(editingCustomer);
       setExistingOrderType(existing.tipo_ordine || "standard");
+      setRequestedDeliveryDate(requestedDeliveryDateInput(existing.data_consegna));
       setSelectedPayment({ codice: existing.codice_pagamento || "", descrizione: existing.descrizione_pagamento || "" }); setComments(existing.commenti || "");
       setLines((existingLines || []).filter((line) => !isShippingLine(line)).map((line) => withEconomics({ ...line, prodotto_origine: findMexalProductByCode(products, line.codice_articolo) || line }, editingCustomer)));
     })();
@@ -710,6 +713,7 @@ export default function NewOrder() {
       const now = new Date();
       const orderPayload = buildNewOrderInsertPayload({
         dataOrdine: now.toISOString().slice(0, 10),
+        requestedDeliveryDate: privateOrder ? parseRequestedDeliveryDate(requestedDeliveryDate) : undefined,
         customer: selectedCustomer,
         agentCode: agentCode || selectedCustomer.codice_agente_mexal || null,
         payment: selectedPayment,
@@ -1068,6 +1072,11 @@ export default function NewOrder() {
 
       <section className="orders-panel orders-order-section">
         <h3>3. Commenti</h3>
+        {privateOrder && <label className="orders-requested-delivery">Data richiesta consegna
+          <input type="text" inputMode="numeric" placeholder="gg-mm-aaaa" maxLength={10}
+            aria-label="Data richiesta consegna" value={requestedDeliveryDate} disabled={checkingAvailability || saving}
+            onChange={(event) => setRequestedDeliveryDate(event.target.value)} />
+        </label>}
         <textarea
           className="orders-comments"
           value={comments}

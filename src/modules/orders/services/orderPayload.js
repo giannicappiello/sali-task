@@ -4,6 +4,7 @@
 // columns into an insert, upsert, or update.
 const WRITABLE_ORDER_FIELDS = [
   "data_ordine",
+  "data_consegna",
   "stato",
   "codice_cliente",
   "ragione_sociale_cliente",
@@ -57,6 +58,7 @@ export function buildWritableOrderPayload(order) {
 
 export function buildNewOrderInsertPayload({
   dataOrdine,
+  requestedDeliveryDate,
   customer,
   payment,
   paymentDescription,
@@ -68,6 +70,7 @@ export function buildNewOrderInsertPayload({
 }) {
   return buildWritableOrderPayload({
     data_ordine: dataOrdine,
+    ...(requestedDeliveryDate !== undefined ? { data_consegna: requestedDeliveryDate || null } : {}),
     stato: "bozza",
     codice_cliente: customer.codice_cliente,
     ragione_sociale_cliente: customer.ragione_sociale,

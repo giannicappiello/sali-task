@@ -177,10 +177,14 @@ export function buildMexalOrderDocument(order, kind, lines, { serie = 1, magazzi
     val_spese_sped: [[1, shippingAmount]],
   } : {};
   const paymentId = number(order.id_pagamento ?? order.codice_pagamento_mexal ?? order.codice_pagamento);
+  // Scadenza on OCT article rows is also the delivery date read by sync-oct-orders.
+  const deliveryFields = kind === "OCT" && text(order.data_consegna) ? {
+    dt_sca_riga: articleLines.map((_line, index) => [index + 1, formatMexalOrderDate(order.data_consegna, dateFormat === "typed-array-dd/mm/yyyy" ? "dd/mm/yyyy" : dateFormat)]),
+  } : {};
   return compact({
     sigla: "OC", serie: number(serie), numero: 0, cod_conto: text(order.codice_cliente), data_documento: formatMexalOrderDate(order.data_ordine, dateFormat),
     cod_modulo: resolvedModuleCode, id_causale: number(causale) ? [[1, number(causale)]] : undefined, id_magazzino: number(magazzino), codice_agente: text(order.codice_agente_mexal),
     nota: formatMexalNota(order.note_mexal || `Workspace n. ${order.numero_ordine_visualizzato || order.id}`, notaFormat),
-    id_pagamento: paymentId, ...destinationFields(order), ...transportFields(order), ...shippingFields, ...buildRootMatrixRows(articleLines, magazzino, order.codice_agente_mexal, kind),
+    id_pagamento: paymentId, ...destinationFields(order), ...transportFields(order), ...shippingFields, ...buildRootMatrixRows(articleLines, magazzino, order.codice_agente_mexal, kind), ...deliveryFields,
   });
 }

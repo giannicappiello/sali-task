@@ -1,0 +1,18 @@
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {configuredProductionSections} from '../src/pages/Production/production-sections.js';
+const {PGlite} = await import(process.env.PGLITE_MODULE || '@electric-sql/pglite');
+const db = new PGlite();
+await db.exec(`create table workspace_schermate(codice text primary key,nome text,descrizione text,provider text,percorso text,chiave_componente text,protetta boolean,attiva boolean,ordine integer,area text,aree text[],icona text);
+create table workspace_moduli_schermate(modulo_codice text,schermata_codice text,ordine integer,predefinita boolean,visibile_menu boolean,primary key(modulo_codice,schermata_codice));`);
+const migration = await readFile(new URL('../supabase/migrations/20261220202514_production_estimates_screen.sql', import.meta.url), 'utf8');
+await db.exec(migration); await db.exec(migration);
+const screens = (await db.query('select * from workspace_schermate')).rows, links = (await db.query('select * from workspace_moduli_schermate')).rows;
+assert.equal(screens.length,1); assert.equal(links.length,1); assert.equal(screens[0].nome,'PREVENTIVI');
+const permissions = {hasScreenAccess:()=>true,hasPermission:()=>false,isAdminUser:false,customerScoped:false};
+const visible = configuredProductionSections([],screens,links,permissions);
+assert.equal(visible[0].path,'/preventivi-produzioni'); assert.equal(visible[0].workspaceLocal,true);
+assert.deepEqual(configuredProductionSections([],screens,links,{...permissions,customerScoped:true}),[]);
+assert.deepEqual(configuredProductionSections([],screens,links,{...permissions,hasScreenAccess:()=>false}),[]);
+await db.close();
+console.log('Catalogo PREVENTIVI idempotente, navigazione corretta e limiti di accesso verificati.');

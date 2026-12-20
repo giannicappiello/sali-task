@@ -19,6 +19,7 @@ export function configuredProductionSections(remote, screens, links, { hasPermis
       const screen = byCode.get(link.schermata_codice);
       if (!screen) return [];
       if (!hasScreenAccess(screen.codice, "progremes")) return [];
+      if (screen.codice === 'produzione.preventivi' && customerScoped) return [];
       const path = (screen.percorso || "").replace(/\/$/, "");
       const workspaceLocal = screen.provider === "workspace" || (!screen.provider && LOCAL_PATHS.has(path));
       if (!workspaceLocal) return remoteByCode.has(screen.codice) ? [remoteByCode.get(screen.codice)] : [];

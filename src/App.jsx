@@ -64,6 +64,7 @@ const AIAssistant = lazy(() => import("./pages/AIAssistant/AIAssistant"));
 const Production = lazy(() => import("./pages/Production/Production"));
 const ProductionCostConfiguration = lazy(() => import("./features/production-costs/ProductionCostConfiguration"));
 const PrivateProductionCostReports = lazy(() => import("./features/production-costs/PrivateProductionCostReports"));
+const ProductionEstimates = lazy(() => import("./features/production-costs/ProductionEstimates"));
 const ProductionCostReports = lazy(() => import("./features/production-costs/ProductionCostReports"));
 const WorkspaceModuleContainer = lazy(() => import("./pages/Modules/WorkspaceModuleContainer"));
 const ProgreMesLaunch = lazy(() => import("./pages/ProgreMes/ProgreMesLaunch"));
@@ -138,6 +139,7 @@ function App() {
               <Route path="rilascio-odl" element={<WorkspaceAccessGuard screenCode="produzione.rilascio_odl"><PlanningLifecycle release /></WorkspaceAccessGuard>} />
               <Route path="settings/costi-produzione" element={<WorkspaceAccessGuard screenCode="produzione.configurazione_costi"><ProductionCostConfiguration /></WorkspaceAccessGuard>} />
               <Route path="consuntivi-produzioni-private" element={<WorkspaceAccessGuard screenCode="produzione.consuntivi_private"><PrivateProductionCostReports /></WorkspaceAccessGuard>} />
+              <Route path="preventivi-produzioni" element={<WorkspaceAccessGuard screenCode="produzione.preventivi"><ProductionEstimates /></WorkspaceAccessGuard>} />
               <Route path="consuntivi-produzioni" element={<WorkspaceAccessGuard screenCode="produzione.consuntivi"><ProductionCostReports /></WorkspaceAccessGuard>} />
               <Route path="activities/*" element={<ActivitiesModule />} />
               <Route path="dashboard" element={<Navigate to="/activities/dashboard" replace />} />

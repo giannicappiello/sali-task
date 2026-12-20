@@ -4,13 +4,14 @@ import { laborRules, rulesSummary } from "./labor-rules.js";
 const fail=message=>{throw new Error(message);};
 const keys=(value,allowed)=>{if(!value||typeof value!=="object"||Array.isArray(value)||Object.keys(value).some(k=>!allowed.includes(k)))fail("Proposta contiene campi non supportati.");};
 export function applyCostProposal(base,patch) {
- keys(patch,["laborHourly","referenceShiftHours","station","filling","shifts","holidays","machines"]);
+ keys(patch,["laborHourly","referenceShiftHours","station","filling","shifts","holidays","machines","pieceMargins"]);
  const candidate=structuredClone(base),rules=laborRules(base);delete candidate.aiDefinition;
  if(patch.referenceShiftHours!=null&&Number(patch.referenceShiftHours)!==8)fail("Il turno standard è fisso a 8 ore."); candidate.referenceShiftHours=8; if(patch.laborHourly!=null)candidate.laborHourly=patch.laborHourly;
  for(const [group,allowed] of [["station",["basis","rounding","overtimeMultiplier"]],["filling",["basis","plannedTime","includeCleaning","roundingMinutes"]]]){
   if(patch[group]!=null){keys(patch[group],allowed);for(const key of allowed)if(patch[group][key]!=null)rules[group][key]=patch[group][key];}
  }
  candidate.laborRules=rules;
+ if(patch.pieceMargins!=null){keys(patch.pieceMargins,["filling","cartoning"]);candidate.pieceMargins={...candidate.pieceMargins};for(const key of ["filling","cartoning"])if(patch.pieceMargins[key]!=null)candidate.pieceMargins[key]=patch.pieceMargins[key];}
  if(patch.shifts!=null){
   if(!Array.isArray(patch.shifts)||patch.shifts.length>12)fail("Numero turni non valido.");
   for(const s of patch.shifts)keys(s,["name","start","end","days","breakMinutes"]);
@@ -21,11 +22,12 @@ export function applyCostProposal(base,patch) {
   if(!Array.isArray(patch.machines)||patch.machines.length>200)fail("Elenco impianti non valido.");
   const seen=new Set();
   for(const item of patch.machines){
-   keys(item,["id","gainPerWork","washMinutes","washCost"]);
+   keys(item,["id","gainPerShift","gainPerWork","washMinutes","washCost"]);
    const m=candidate.machines.find(m=>Number(m.id)===Number(item.id));
    if(!m||seen.has(m.id))fail("Impianto non presente o ripetuto: caricare gli impianti da MES.");seen.add(m.id);
-   if(item.gainPerWork!=null&&!["TurboEmulsore","Miscelatore"].includes(m.type))fail("Obiettivo di margine consentito solo per STATION.");
-   for(const key of ["gainPerWork","washMinutes","washCost"])if(item[key]!=null)m[key]=item[key];
+   if((item.gainPerWork!=null||item.gainPerShift!=null)&&!["TurboEmulsore","Miscelatore"].includes(m.type))fail("Obiettivo di margine consentito solo per STATION.");
+   for(const key of ["gainPerWork","gainPerShift","washMinutes","washCost"])if(item[key]!=null)m[key]=item[key];
+   if(item.gainPerWork!=null&&item.gainPerShift==null)m.gainPerShift=item.gainPerWork;
   }
  }
  validateSettings(candidate);
@@ -39,7 +41,8 @@ export function proposalChanges(base,next) {
  for(const group of ["station","filling"])for(const key of Object.keys(a[group]))add(key==="basis"?"Base "+group.toUpperCase():labels[key],a[group][key],b[group][key]);
  const calendar=shifts=>(shifts||[]).map(s=>`${s.name}: ${s.start}–${s.end}, ${s.days.map(d=>["Dom","Lun","Mar","Mer","Gio","Ven","Sab"][d]).join(", ")}, pausa ${s.breakMinutes} min`).join("; ");
  add("Turni",calendar(base.shifts),calendar(next.shifts));add("Chiusure",(base.holidays||[]).join(", "),(next.holidays||[]).join(", "));
- for(const m of next.machines||[]){const old=base.machines?.find(x=>x.id===m.id)||{};for(const [k,label] of [["gainPerWork","Margine obiettivo / lavorazione"],["washCost","Costo lavaggio"],["washMinutes","Minuti lavaggio"]])add(`${m.code} · ${label}`,old[k],m[k]);}
+ for(const key of ["filling","cartoning"])add(key==="filling"?"Margine su riempimento / pz":"Margine su astucciatura / pz",base.pieceMargins?.[key]??0,next.pieceMargins?.[key]??0);
+ for(const m of next.machines||[]){const old=base.machines?.find(x=>x.id===m.id)||{};for(const [k,label] of [["gainPerShift","Margine obiettivo / turno"],["washCost","Costo lavaggio"],["washMinutes","Minuti lavaggio"]])add(`${m.code} · ${label}`,k==="gainPerShift"?old.gainPerShift??old.gainPerWork:old[k],k==="gainPerShift"?m.gainPerShift??m.gainPerWork:m[k]);}
  return changes;
 }
 export function costExamples(settings,history=null,fillingHistory=null) {

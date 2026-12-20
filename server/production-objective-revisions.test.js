@@ -29,12 +29,12 @@ test('preview is deterministic, no source mutation, excludes reconstructed histo
  assert.deepEqual(p.items[0].backup.evidence,evidence);assert.equal(p.snapshot,objectivePreview(input,[config],[]).snapshot);
  assert.notEqual(p.snapshot,objectivePreview(input,[{...config,settings:{...config.settings,machines:[{id:8,gainPerWork:601}]}}],[]).snapshot);
 });
-test('closed historical values appear only from an approved append-only revision; UI and Second Brain agree',()=>{
- const before=calculateRecord(evidence,config);assert.equal(before.plannedObjectivePerTurn,null);assert.equal(before.plannedObjective,600);
+test('per-turn targets supersede legacy display revisions without mutating their audit',()=>{
+ const before=calculateRecord(evidence,config);assert.equal(before.plannedObjectivePerTurn,600);assert.equal(before.plannedObjective,1200);
  const p=objectivePreview([row],[config],[]),revision=p.items[0].after;
  const audit=[{id:'a',created_at:'2026-11-08',details:{objectiveRevision:revision,objectiveActionId:'x',objectiveBackup:p.items[0].backup},mes_order_id:1}];
- const r=calculateRecord(evidence,config,latestCostAdjustment(audit));assert.equal(r.plannedObjectivePerTurn,300);assert.equal(r.plannedObjective,600);
- assert.equal(reportPage([r]).rows[0].plannedObjectivePerTurn,300);
+ const r=calculateRecord(evidence,config,latestCostAdjustment(audit));assert.equal(r.plannedObjectivePerTurn,600);assert.equal(r.plannedObjective,1200);
+ assert.equal(reportPage([r]).rows[0].plannedObjectivePerTurn,600);
  const rollback=objectivePreview([row],[config],audit,{rollbackOf:'x'});assert.equal(rollback.items[0].after,null);
  const newer=[{...audit[0],id:'b',created_at:'2026-11-09',details:{objectiveRevision:revision,objectiveActionId:'y'}},...audit];
  assert.equal(objectivePreview([row],[config],newer,{rollbackOf:'x'}).summary.eligible,0);

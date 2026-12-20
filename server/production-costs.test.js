@@ -9,13 +9,13 @@ const config={id:"c1",effective_from:"2026-01-01",created_at:"2026-01-01",settin
 const operation=(machine=1,type="Production")=>({impiantoId:machine,type,start:"2026-09-07T08:00:00",end:"2026-09-07T10:00:00",operators:2});
 const work=(id=1,machineId=1,phase="Semilavorato")=>({id,machineId,phase,state:"Terminato",start:"2026-09-07T08:00:00",end:"2026-09-07T10:00:00",goodQuantity:100,scrapQuantity:2,downtimeMinutes:0,personnel:[{id:1,start:"2026-09-07T08:00:00",end:"2026-09-07T10:00:00"},{id:2,start:"2026-09-07T08:00:00",end:"2026-09-07T10:00:00"}],losses:[]});
 export const sampleEvidence={id:1,orderNumber:"RDP26",articleCode:"FP092Q",articleName:"Semilavorato Retinol Complex Crema Q10",customerCode:"501.001",customerName:"Cliente collaudo",unit:"KG",date:"2026-09-07",quantity:100,lot:"LOT1",bulkLot:"LOT1",
- baseline:{capturedAt:"2026-09-07",materials:[{code:"MP1",quantity:100,unitCost:2}],packaging:[],operations:[operation(),{...operation(),type:"Cleaning",operators:0}]},
+ baseline:{capturedAt:"2026-09-07",plannedTiming:{formulaVersionId:1,productionHours:8,calendar:{shifts:settings.shifts,closures:[]},operations:[{...operation(),lotCount:1,durationMinutes:120},{...operation(),type:"Cleaning",lotCount:1,durationMinutes:0,operators:0}]},materials:[{code:"MP1",quantity:100,unitCost:2}],packaging:[],operations:[operation(),{...operation(),type:"Cleaning",operators:0}]},
  bulkSl:[{document:"SL 1/1",materials:[{code:"MP1",quantity:110,unitCost:3}]}],works:[work()],historicalMaterials:[],links:[]};
 const adjustment={washes:[{productionId:1,count:1,minutes:30}]};
 const calc=(e=sampleEvidence,c=config,a=adjustment,commercial={})=>calculateRecord(e,c,a,commercial,"2026-09-08T08:00:00");
 test("unknown values never become zero totals",()=>{assert.equal(sumKnown([1,null]),null);assert.equal(sumKnown([]),null);assert.equal(sumKnown([0,0]),0);assert.equal(calc(sampleEvidence,null).actualTotal,null);});
 test("original formula versus confirmed SL separates usage and price with overruns negative",()=>{const r=calc();assert.equal(r.plannedMaterialCost,200);assert.equal(r.actualMaterialCost,330);assert.equal(r.materialVariances[0].usageVariance,-20);assert.equal(r.materialVariances[0].priceVariance,-110);assert.equal(r.actualTotal,500);assert.equal(r.plannedTotal,370);assert.equal(r.totalVariance,-130);});
-test("station gain remains separate from production costs and revenue",()=>{const r=calc();assert.equal(r.plannedGain,100);assert.equal(r.actualGain,100);assert.equal(r.actualTotal,500);assert.equal(r.plannedRevenue,null);});
+test("station gain remains separate from production costs and revenue",()=>{const r=calc();assert.equal(r.plannedGain,100);assert.equal(r.actualGain,50);assert.equal(r.actualTotal,500);assert.equal(r.plannedRevenue,null);});
 test("missing SL is unknown, not zero actual consumption",()=>{const r=calc({...sampleEvidence,bulkSl:null});assert.equal(r.actualMaterialCost,null);assert.equal(r.materialVariances[0].actualQuantity,null);assert.equal(r.materialVariances[0].usageVariance,null);});
 test("unrecorded washes do not become zero",()=>{const r=calc(sampleEvidence,config,{});assert.equal(r.actualWash,null);assert.equal(r.actualTotal,null);});
 test("zero confirmed washes is a valid actual",()=>{const r=calc(sampleEvidence,config,{washes:[{productionId:1,count:0,minutes:0}]});assert.equal(r.actualWash,0);assert.equal(r.actualTotal,490);});
@@ -34,7 +34,7 @@ test("OCT remains authoritative over configured estimate",()=>{const r=calc(samp
 test("filling uses bulk cost once, plus packaging/labor/wash, divided by good pieces",()=>{
  const e={...sampleEvidence,id:2,unit:"PZ",lot:"FIN1",quantity:100,works:[work(2,2,"Confezionamento")],bulkSl:null,
  productSl:[{document:"SL 2",materials:[{code:"FP092Q",quantity:50,unitCost:999},{code:"PACK",quantity:100,unitCost:0.5}]}],
- baseline:{...sampleEvidence.baseline,materials:[],packaging:[{code:"PACK",quantity:100,unitCost:0.5}],operations:[operation(2,"Packaging")]}};
+ baseline:{...sampleEvidence.baseline,plannedTiming:null,materials:[],packaging:[{code:"PACK",quantity:100,unitCost:0.5}],operations:[operation(2,"Packaging")]}};
  const a={washes:[{productionId:2,count:0,minutes:0}]};
  const filling={...calc(e,config,a),audit:[{details:a}]},bulk={...calc(),audit:[{details:adjustment}]};
  const resolved=allocateBulkCosts([bulk,filling])[1];
@@ -45,4 +45,4 @@ test("cost evidence cannot be exposed by generic MES read-only proxy",()=>{asser
 test("unauthenticated cost API is denied before database access",async()=>{await assert.rejects(()=>costSession({headers:{}},"produzione.consuntivi"),e=>e.status===401);});
 test("MES cost evidence contract is validated",async()=>{const client=createProgremesClient({baseUrl:"https://example.test/api/workspace/v1/",secret:"test",fetchFn:async()=>new Response(JSON.stringify({page:1,pageSize:100,total:1,items:[{id:1}]})),logger:{error(){}}});await assert.rejects(()=>client.request("production-cost-evidence"),/Contratto/);});
 
-test("objective is once per work even across several shifts",()=>{const e=structuredClone(sampleEvidence);e.works[0].end="2026-09-09T16:00:00";const c=structuredClone(config);c.settings.machines[0].gainPerWork=250;const r=calc(e,c);assert.ok(r.phases[0].actualTurns>1);assert.equal(r.plannedObjective,250);assert.equal(r.actualGain,250);});
+test("objective uses formula shifts for forecast and actual shifts for closed work",()=>{const e=structuredClone(sampleEvidence);e.works[0].end="2026-09-09T16:00:00";const c=structuredClone(config);c.settings.machines[0].gainPerShift=250;const r=calc(e,c);assert.ok(r.phases[0].actualTurns>1);assert.equal(r.plannedObjective,250);assert.equal(r.actualGain,250*r.phases[0].actualTurns);});

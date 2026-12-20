@@ -11,7 +11,7 @@ import { forecastOperations } from "./planned-timing.js";
 import { packagingBaseline, productDocuments, productRows } from "./packaging-evidence.js";
 import { materialConsumptionEvidence } from "./material-consumption.js";
 import { validateHistoryPeriod } from "./history-period.js";
-import {stationObjective} from "./station-objective.js";
+import {pieceMarginRates,stationTurnTarget} from "./objective-policy.js";
 export const number = (v) => v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v)) ? Number(v) : null;
 export const sumKnown = (values) => values.length && values.every(v => number(v) !== null) ? values.reduce((s,v) => s + Number(v),0) : null;
 export const delta = (actual, planned) => number(actual) !== null && number(planned) !== null ? actual-planned : null;
@@ -27,7 +27,7 @@ export function materialSummary(rows) {
   totalRows:rows.length,valuedRows:known.length,missingRows:rows.length-known.length,
   missingCodes:[...new Set(rows.filter(x=>!known.includes(x)).map(x=>materialCode(x.code)))]};
 }
-export const defaultSettings = () => ({ laborHourly: "", referenceShiftHours:8, mixingOperatorsCount:null, shifts:[{ name:"Turno ordinario",start:"08:00",end:"16:00",breakMinutes:0,days:[1,2,3,4,5] }], holidays:[], machines:[], prices:[] });
+export const defaultSettings = () => ({ laborHourly: "", referenceShiftHours:8, mixingOperatorsCount:null, shifts:[{ name:"Turno ordinario",start:"08:00",end:"16:00",breakMinutes:0,days:[1,2,3,4,5] }], holidays:[], machines:[], prices:[], pieceMargins:{filling:0,cartoning:0} });
 
 export function validateSettings(settings) {
  validateLaborRules(settings);
@@ -49,6 +49,7 @@ export function validateSettings(settings) {
   if(intervals.some((x,i)=>i>0&&x[0]<intervals[i-1][1])) throw new Error("I turni non possono sovrapporsi.");
  }
  for(const m of settings.machines||[]) for(const key of ["washMinutes","washCost","gainPerShift","gainPerWork"]) if(m[key]!=null && m[key]!=="" && (number(m[key])===null || number(m[key])<0)) throw new Error("Costi/tempi macchina non validi.");
+ for(const value of Object.values(pieceMarginRates(settings)))if(value===null)throw new Error("Inserire margini per pezzo validi e non negativi.");
  for(const p of settings.prices||[]) if(![p.articleCode,p.customerCode,p.orderNumber,p.price].every(v=>v==null||String(v).trim()==="") && (!p.articleCode?.trim() || !p.unit?.trim() || number(p.price)===null || p.price<0)) throw new Error("Prezzo stimato: articolo, unità e valore obbligatori.");
  if((settings.holidays||[]).some(d=>!/^\d{4}-\d{2}-\d{2}$/.test(d))) throw new Error("Date di chiusura non valide.");
  return settings;
@@ -123,6 +124,11 @@ export function calculateRecord(evidence,configuration,adjustment={},commercial=
  const fillingWorks=works.filter(w=>w.phase==="Confezionamento");
  // Order quantity is counted once, not once per daily planning interval/machine.
  const plannedPieces=isPieces(evidence.unit)?number(original?.quantity)??number(evidence.quantity):null;
+ const hasCartoning=works.some(w=>w.phase==="Astucciatura")||[ops,original?.operations,original?.plannedTiming?.operations,evidence.plannedTimingRecovery?.timing?.operations,evidence.plannedTiming?.operations].some(rows=>rows?.some(o=>o.type==="Cartoning"));
+ const cartoningWorks=works.filter(w=>w.phase==="Astucciatura");
+ const cartoningGood=cartoningWorks.length&&cartoningWorks.every(w=>w.state==="Terminato"&&w.start&&w.end&&w.end>=w.start&&isPieces(w.unit||evidence.unit)&&number(w.goodQuantity)!==null&&Number(w.goodQuantity)>=0)?cartoningWorks.reduce((sum,w)=>sum+Number(w.goodQuantity),0):null;
+ const marginRates=pieceMarginRates(fillingSettings);
+ const pieceMargin=marginRates.filling===null||(hasCartoning&&marginRates.cartoning===null)?null:marginRates.filling+(hasCartoning?marginRates.cartoning:0);
  const fillingWeight=fillingWorks.reduce((s,w)=>s+Math.max(0,number(w.goodQuantity)??0),0);
  const phases=works.map(w=>{
   const machine=settings?.machines?.find(m=>Number(m.id)===Number(w.machineId));
@@ -161,7 +167,8 @@ export function calculateRecord(evidence,configuration,adjustment={},commercial=
   let actualLabor=hourly===null||actualCostPersonHours===null?null:actualCostPersonHours*hourly;
   const pieceShare=fillingWeight>0?Math.max(0,number(w.goodQuantity)??0)/fillingWeight:1/Math.max(1,fillingWorks.length);
   const plannedLaborPieces=w.phase==="Confezionamento"&&plannedPieces!==null&&plannedPieces>=0?plannedPieces*pieceShare:null;
-  const actualLaborPieces=w.phase==="Confezionamento"&&w.state==="Terminato"&&w.end&&w.end>=w.start&&isPieces(w.unit||evidence.unit)&&number(w.goodQuantity)!==null&&Number(w.goodQuantity)>=0?Number(w.goodQuantity):null;
+  const fillingGood=w.phase==="Confezionamento"&&w.state==="Terminato"&&w.end&&w.end>=w.start&&isPieces(w.unit||evidence.unit)&&number(w.goodQuantity)!==null&&Number(w.goodQuantity)>=0?Number(w.goodQuantity):null;
+  const actualLaborPieces=w.phase==="Confezionamento"&&hasCartoning?(fillingGood===null||cartoningGood===null?null:cartoningGood*pieceShare):fillingGood;
   const laborIncludedInFilling=fillingHistoricalMode&&w.phase==="Astucciatura"&&fillingWorks.length>0;
   if(fillingHistoricalMode&&!isStation){
    plannedLabor=w.phase==="Confezionamento"?unitLabor===null||plannedLaborPieces===null?null:unitLabor*plannedLaborPieces:laborIncludedInFilling?0:null;
@@ -171,16 +178,20 @@ export function calculateRecord(evidence,configuration,adjustment={},commercial=
   const plannedWashes=ops.filter(x=>Number(x.impiantoId)===w.machineId&&x.type==="Cleaning").length*share;
   const plannedWash=number(machine?.washCost)===null?null:plannedWashes*Number(machine.washCost);
   const actualWash=number(wash?.count)===null||number(machine?.washCost)===null?null:Number(wash.count)*Number(machine.washCost);
-  const frozenObjective=evidence.baseline?.stationObjectives?.find(x=>Number(x.machineId)===Number(w.machineId));
-  const gain=number(frozenObjective?.objectivePerWork??machine?.gainPerWork??machine?.gainPerShift);
+  const objectiveMachine=stationSettings?.machines?.find(m=>Number(m.id)===Number(w.machineId))||machine;
+  const target=stationTurnTarget(evidence,w.machineId,objectiveMachine);
+  const plannedPieceMargin=w.phase==="Confezionamento"?(pieceMargin===0?0:pieceMargin===null||plannedLaborPieces===null?null:pieceMargin*plannedLaborPieces):w.phase==="Astucciatura"&&fillingWorks.length===0?null:0;
+  const actualPieceMargin=w.phase==="Confezionamento"?(pieceMargin===0?0:pieceMargin===null||actualLaborPieces===null?null:pieceMargin*actualLaborPieces):w.phase==="Astucciatura"&&fillingWorks.length===0?null:0;
   return {...w,machine,plannedHours,actualHours,downtimeHours:stop,plannedPersonHours,actualPersonHours,personHoursInShifts,plannedLabor,actualLabor,
    mixingOperatorsCount,referenceShiftHours:shiftHours,plannedStandardShiftHours:plannedTurns===null?null:plannedTurns*8,actualStandardShiftHours:actualTurns===null?null:actualTurns*8,plannedTurns,actualTurns,plannedOvertimeHours,actualOvertimeHours,
    plannedCostPersonHours:fillingHistoricalMode&&!isStation?null:plannedCostPersonHours,actualCostPersonHours:fillingHistoricalMode&&!isStation?null:actualCostPersonHours,
    plannedLaborPieces,actualLaborPieces,laborIncludedInFilling,laborUnitCost:fillingHistoricalMode&&w.phase==="Confezionamento"?unitLabor:null,
    plannedWashes,actualWashes:number(wash?.count),actualWashMinutes:number(wash?.minutes),plannedWash,actualWash,
    plannedWashMinutes:number(machine?.washMinutes)===null?null:plannedWashes*Number(machine.washMinutes),
-   plannedGain:isStation?gain:null,
-   actualGain:isStation?gain:null,
+   objectivePerTurn:isStation?target.rate:null,formulaObjectiveTurns:isStation?target.turns:null,
+   plannedGain:isStation&&target.rate!==null&&target.turns!==null?target.rate*target.turns*share:null,
+   actualGain:isStation&&target.rate!==null&&w.state==="Terminato"&&w.start&&w.end&&w.end>=w.start&&actualTurns!==null?target.rate*actualTurns:null,
+   plannedPieceMargin,actualPieceMargin,pieceMarginPerUnit:w.phase==="Confezionamento"?pieceMargin:null,
    productivity:actualHours>0?w.goodQuantity/actualHours:null,personProductivity:actualPersonHours>0?w.goodQuantity/actualPersonHours:null};
  });
  const filling=phases.filter(x=>x.phase==="Confezionamento"||x.phase==="Astucciatura"),bulk=phases.filter(x=>x.phase==="Semilavorato");
@@ -245,18 +256,20 @@ export function calculateRecord(evidence,configuration,adjustment={},commercial=
  const actualKnownSubtotal=knownSubtotal([...(bulk.length?[actualMaterialSummary.value]:[]),...(filling.length?[actualPackagingCost]:[]),actualLabor,actualWash,...(losses.length?[lossCost]:[])]);
  const plannedKnownSubtotal=knownSubtotal([plannedMaterialSummary.value,...(filling.length?[plannedPackagingCost]:[]),plannedLabor,plannedWash]);
  const oneStation=new Set(bulk.map(p=>p.machineId)).size===1;
- const plannedObjective=oneStation?sumKnown(bulk.map(p=>p.plannedGain)):null;
- const objectiveCandidate=stationObjective({...evidence,phases,plannedObjective});
- // Closed historical work requires its dedicated human-approved revision.
- const objectiveView=closed&&evidence.baseline?.objectiveCalculationVersion!==1?(adjustment.objectiveRevision||{formulaPlannedTurns:null,plannedObjectivePerTurn:null,objectiveBasis:null,objectiveWarning:"Obiettivo per turno storico in attesa di ricalcolo approvato."}):objectiveCandidate;
- const actualObjective=oneStation?sumKnown(bulk.map(p=>p.actualGain)):null;
+ const plannedObjective=bulk.length?sumKnown(bulk.map(p=>p.plannedGain)):0;
+ // Version 2 uses the configured per-turn target; legacy display-only revisions remain in the audit.
+ const objectiveView={objectiveCalculationVersion:2,formulaPlannedTurns:oneStation?bulk[0].formulaObjectiveTurns:null,plannedObjectivePerTurn:oneStation?bulk[0].objectivePerTurn:null,
+  objectiveWarning:bulk.some(p=>p.formulaObjectiveTurns===null)?"Turni preventivi non disponibili: verificare durata e lotti nella formula collegata.":null};
+ const actualObjective=bulk.length?sumKnown(bulk.map(p=>p.actualGain)):0;
+ const plannedPieceMargin=filling.length?sumKnown(filling.map(p=>p.plannedPieceMargin)):0;
+ const actualPieceMargin=filling.length?sumKnown(filling.map(p=>p.actualPieceMargin)):0;
  const invoicedObjective=actualObjective!==null&&comparableCost!==null?actualObjective*invoicedQuantity/goodQuantity:null;
  if(bulk.length&&!oneStation)warnings.push("Margine per singola STATION non attribuibile: più STATION condividono il ricavo. Nessuna ripartizione automatica inventata.");
  return {...evidence,plannedPackaging,plannedMaterialRows:plannedMaterials,actualMaterialRows:bulkMaterials,actualPackagingRows,actualPackagingSummary,configuration,phases,closed,warnings,forecastSource:forecast.source,reconstructed,recoveredConsumption,recoveredProducts,actualKnownSubtotal,plannedKnownSubtotal,plannedMaterialSummary,actualMaterialSummary,plannedMaterialCost,actualMaterialCost,plannedPackagingCost,actualPackagingCost,
   ...objectiveView,adjustment,stationContext,stationHistory:historicalMode?history:null,stationHistoricalHourly:historicalMode?number(stationSettings?.laborHourly):null,
   fillingContext,fillingHistory:fillingHistoricalMode?fillingHistory:null,fillingHistoricalHourly:fillingHistoricalMode?number(fillingSettings?.laborHourly):null,
   fillingUnitLabor:unitLabor,
-  laborCriteria:[rulesSummary(historicalMode?stationSettings:settings)[0],rulesSummary(fillingHistoricalMode?fillingSettings:settings)[1],rulesSummary(settings)[2]],plannedObjective,invoicedObjective,plannedObjectiveVariance:delta(delta(revenue,productPlannedTotal),plannedObjective),actualObjectiveVariance:delta(delta(actualRevenue,comparableCost),invoicedObjective),
+  laborCriteria:[rulesSummary(historicalMode?stationSettings:settings)[0],rulesSummary(fillingHistoricalMode?fillingSettings:settings)[1],rulesSummary(settings)[2]],plannedObjective,actualObjective,plannedPieceMargin,actualPieceMargin,pieceMarginRates:marginRates,hasCartoning,invoicedObjective,plannedObjectiveVariance:delta(delta(revenue,productPlannedTotal),plannedObjective),actualObjectiveVariance:delta(delta(actualRevenue,comparableCost),invoicedObjective),
   plannedLabor,actualLabor,plannedWash,actualWash,lossCost,plannedTotal,actualTotal,goodQuantity,
   bulkProcessingCost,plannedBulkProcessingCost,plannedFillingProcessingCost,fillingProcessingCost,directActualTotal,productActualTotal,productPlannedTotal,
   unitCost:filling.length&&isPieces(evidence.unit)&&productActualTotal!==null&&goodQuantity>0?productActualTotal/goodQuantity:null,

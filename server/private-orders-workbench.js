@@ -107,6 +107,7 @@ export function customerOrderOverview(row, invoiceLinks = [], invoiceLookupError
     id: row.id, label: row.label, customer: row.customer,
     orderDate: row.orderDate, deliveryDate: row.deliveryDate,
     plannedCompletionDate: row.plannedCompletionDate,
+    completionDate: row.stage === "completed" ? row.completionDate : null,
     invoiceLookupError,
     invoiceReferences: [...new Set(invoiceLinks.filter(link => link.ordine_id === row.id).map(({ invoice }) =>
       [invoice.sigla, invoice.serie, invoice.numero].filter(value => value != null && value !== '').join('/')))],

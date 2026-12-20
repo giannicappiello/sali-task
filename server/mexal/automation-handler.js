@@ -725,7 +725,11 @@ export default async function handler(req, res) {
         const [diagnostics, health, productionOrders] = await Promise.all([
           client.request("diagnostics").catch(() => []),
           client.request("diagnostics-health").catch(() => null),
-          loadAllProductionOrders(client).catch((error) => {
+          loadAllProductionOrders(client).then(orders => body.workspaceScreen === "workspace.production.progress"
+            ? withProductionCompletionDates(client, orders).catch(error => {
+              console.error("WorkspaceMES completion dates unavailable", { error: error?.message || String(error) });
+              return orders;
+            }) : orders).catch((error) => {
             console.error("WorkspaceMES production order refresh failed", { error: error?.message || String(error) });
             return [];
           }),

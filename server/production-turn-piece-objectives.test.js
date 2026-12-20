@@ -4,7 +4,7 @@ import {calculateRecord,defaultSettings,validateSettings} from '../src/features/
 import {displayRecord,costRows} from '../src/features/production-costs/cost-display.js';
 import {privateProductionRecord} from '../src/features/production-costs/private-report.js';
 import {applyCostProposal} from '../src/features/production-costs/cost-proposals.js';
-import {fillingPolicyContext} from '../src/features/production-costs/objective-policy.js';
+import {fillingPolicyContext,cartoningRequirement} from '../src/features/production-costs/objective-policy.js';
 import {pieceMarginSummary,pieceMarginInformation} from '../src/features/production-costs/piece-margin-info.js';
 
 const settings=()=>({...defaultSettings(),laborHourly:10,mixingOperatorsCount:2,pieceMargins:{filling:.05,cartoning:.03},machines:[{id:1,type:'Miscelatore',gainPerShift:600,washCost:0},{id:2,type:'LineaVasi',washCost:0},{id:3,type:'Astucciatrice',washCost:0}],laborRules:{filling:{basis:'historical_pieces'}}});
@@ -37,6 +37,35 @@ function filling(cartoning=true){
  const works=[w(2,'Confezionamento',2)];if(cartoning)works.push(w(3,'Astucciatura',3,850));
  return {id:2,date:'2026-09-07',unit:'PZ',quantity:1000,baseline:{quantity:1000,materials:[],packaging:[],operations:[{type:'Packaging',impiantoId:2,start:'2026-09-07T08:00:00',end:'2026-09-07T16:00:00',operators:2},...(cartoning?[{type:'Cartoning',impiantoId:3,start:'2026-09-08T08:00:00',end:'2026-09-08T16:00:00',operators:2}]:[])]},works};
 }
+test('RDP449 packaging carton applies both margins without a separate MES cartoning phase',()=>{
+ const e=filling(false);e.orderNumber='RDP449';e.quantity=5000;e.baseline.quantity=5000;e.works[0].goodQuantity=4985;
+ e.baseline.packaging=[{code:'AS0313',description:'Astuccio Cliadent Collutorio 0,15',unit:'PZ',quantity:5000,unitCost:.1}];
+ const s={...settings(),pieceMargins:{filling:.1,cartoning:.1}},r=calc(e,s);
+ assert.equal(r.hasCartoning,true);assert.equal(r.cartoningEvidence.source,'packaging');assert.deepEqual(r.cartoningEvidence.materialCodes,['AS0313']);
+ assert.equal(r.phases.some(p=>p.phase==='Astucciatura'),false);
+ assert.equal(r.plannedPieceMargin,1000);assert.equal(r.actualPieceMargin,997);
+ assert.equal(r.phases[0].actualLaborPieces,4985);assert.ok(r.actualLabor>0);
+ assert.equal(privateProductionRecord(r).pieceMargins.actualAmount,997);
+ assert.match(pieceMarginInformation(pieceMarginSummary(r)).join(' '),/AS0313.*integrata nel confezionamento/);
+});
+
+test('recovered packaging and issued cartons are recognized, but unrelated or zero packing and code prefixes are not',()=>{
+ const carton={code:'AS0313',description:'Astuccio Cliadent',unit:'PZ',quantity:5000};
+ const recovered=filling(false);recovered.historicalPackaging={packaging:[carton]};
+ assert.equal(calc(recovered).hasCartoning,true);
+ const issued=filling(false);issued.historicalProductConsumption=[{...carton,kind:'Packaging',consumedAt:'2026-09-08',currentUnitCost:.1}];
+ assert.equal(calc(issued).hasCartoning,true);
+ for(const row of [{...carton,quantity:0},{...carton,description:'Imballo esterno'},{...carton,description:'Senza astuccio'},{...carton,description:'Etichetta',code:'AS9999'}]){
+  assert.equal(cartoningRequirement({packaging:[row]}).required,false);
+ }
+});
+
+test('an explicitly planned separate cartoning phase still requires its own final good quantity',()=>{
+ const e=filling();e.works=e.works.filter(p=>p.phase!=='Astucciatura');
+ e.baseline.packaging=[{code:'AS0313',description:'Astuccio',unit:'PZ',quantity:1000}];
+ const r=calc(e);assert.equal(r.hasCartoning,true);assert.equal(r.cartoningEvidence.separatePhase,true);
+ assert.equal(r.actualPieceMargin,null);assert.equal(r.actualLabor,null);
+});
 test('active FILLING policy transmits configured margins to both standard and private reports',()=>{
  const old={...settings(),pieceMargins:{filling:0,cartoning:0}};
  const active={...settings(),pieceMargins:{filling:.07,cartoning:.03}};

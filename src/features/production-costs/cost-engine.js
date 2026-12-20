@@ -11,7 +11,7 @@ import { forecastOperations } from "./planned-timing.js";
 import { packagingBaseline, productDocuments, productRows } from "./packaging-evidence.js";
 import { materialConsumptionEvidence } from "./material-consumption.js";
 import { validateHistoryPeriod } from "./history-period.js";
-import {pieceMarginRates,stationTurnTarget} from "./objective-policy.js";
+import {pieceMarginRates,stationTurnTarget,cartoningRequirement} from "./objective-policy.js";
 export const number = (v) => v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v)) ? Number(v) : null;
 export const sumKnown = (values) => values.length && values.every(v => number(v) !== null) ? values.reduce((s,v) => s + Number(v),0) : null;
 export const delta = (actual, planned) => number(actual) !== null && number(planned) !== null ? actual-planned : null;
@@ -124,7 +124,8 @@ export function calculateRecord(evidence,configuration,adjustment={},commercial=
  const fillingWorks=works.filter(w=>w.phase==="Confezionamento");
  // Order quantity is counted once, not once per daily planning interval/machine.
  const plannedPieces=isPieces(evidence.unit)?number(original?.quantity)??number(evidence.quantity):null;
- const hasCartoning=works.some(w=>w.phase==="Astucciatura")||[ops,original?.operations,original?.plannedTiming?.operations,evidence.plannedTimingRecovery?.timing?.operations,evidence.plannedTiming?.operations].some(rows=>rows?.some(o=>o.type==="Cartoning"));
+ const cartoningEvidence=cartoningRequirement({works,operations:[ops,original?.operations,original?.plannedTiming?.operations,evidence.plannedTimingRecovery?.timing?.operations,evidence.plannedTiming?.operations].flatMap(rows=>rows||[]),packaging:[...plannedPackaging,...consumption.packaging]});
+ const hasCartoning=cartoningEvidence.required;
  const cartoningWorks=works.filter(w=>w.phase==="Astucciatura");
  const cartoningGood=cartoningWorks.length&&cartoningWorks.every(w=>w.state==="Terminato"&&w.start&&w.end&&w.end>=w.start&&isPieces(w.unit||evidence.unit)&&number(w.goodQuantity)!==null&&Number(w.goodQuantity)>=0)?cartoningWorks.reduce((sum,w)=>sum+Number(w.goodQuantity),0):null;
  const marginRates=pieceMarginRates(fillingSettings);
@@ -168,7 +169,7 @@ export function calculateRecord(evidence,configuration,adjustment={},commercial=
   const pieceShare=fillingWeight>0?Math.max(0,number(w.goodQuantity)??0)/fillingWeight:1/Math.max(1,fillingWorks.length);
   const plannedLaborPieces=w.phase==="Confezionamento"&&plannedPieces!==null&&plannedPieces>=0?plannedPieces*pieceShare:null;
   const fillingGood=w.phase==="Confezionamento"&&w.state==="Terminato"&&w.end&&w.end>=w.start&&isPieces(w.unit||evidence.unit)&&number(w.goodQuantity)!==null&&Number(w.goodQuantity)>=0?Number(w.goodQuantity):null;
-  const actualLaborPieces=w.phase==="Confezionamento"&&hasCartoning?(fillingGood===null||cartoningGood===null?null:cartoningGood*pieceShare):fillingGood;
+  const actualLaborPieces=w.phase==="Confezionamento"&&hasCartoning&&cartoningEvidence.separatePhase?(fillingGood===null||cartoningGood===null?null:cartoningGood*pieceShare):fillingGood;
   const laborIncludedInFilling=fillingHistoricalMode&&w.phase==="Astucciatura"&&fillingWorks.length>0;
   if(fillingHistoricalMode&&!isStation){
    plannedLabor=w.phase==="Confezionamento"?unitLabor===null||plannedLaborPieces===null?null:unitLabor*plannedLaborPieces:laborIncludedInFilling?0:null;
@@ -269,7 +270,7 @@ export function calculateRecord(evidence,configuration,adjustment={},commercial=
   ...objectiveView,adjustment,stationContext,stationHistory:historicalMode?history:null,stationHistoricalHourly:historicalMode?number(stationSettings?.laborHourly):null,
   fillingContext,fillingHistory:fillingHistoricalMode?fillingHistory:null,fillingHistoricalHourly:fillingHistoricalMode?number(fillingSettings?.laborHourly):null,
   fillingUnitLabor:unitLabor,
-  laborCriteria:[rulesSummary(historicalMode?stationSettings:settings)[0],rulesSummary(fillingHistoricalMode?fillingSettings:settings)[1],rulesSummary(settings)[2]],plannedObjective,actualObjective,plannedPieceMargin,actualPieceMargin,pieceMarginRates:marginRates,hasCartoning,invoicedObjective,plannedObjectiveVariance:delta(delta(revenue,productPlannedTotal),plannedObjective),actualObjectiveVariance:delta(delta(actualRevenue,comparableCost),invoicedObjective),
+  laborCriteria:[rulesSummary(historicalMode?stationSettings:settings)[0],rulesSummary(fillingHistoricalMode?fillingSettings:settings)[1],rulesSummary(settings)[2]],plannedObjective,actualObjective,plannedPieceMargin,actualPieceMargin,pieceMarginRates:marginRates,hasCartoning,cartoningEvidence,invoicedObjective,plannedObjectiveVariance:delta(delta(revenue,productPlannedTotal),plannedObjective),actualObjectiveVariance:delta(delta(actualRevenue,comparableCost),invoicedObjective),
   plannedLabor,actualLabor,plannedWash,actualWash,lossCost,plannedTotal,actualTotal,goodQuantity,
   bulkProcessingCost,plannedBulkProcessingCost,plannedFillingProcessingCost,fillingProcessingCost,directActualTotal,productActualTotal,productPlannedTotal,
   unitCost:filling.length&&isPieces(evidence.unit)&&productActualTotal!==null&&goodQuantity>0?productActualTotal/goodQuantity:null,

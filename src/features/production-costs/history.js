@@ -10,6 +10,14 @@ export function applicableConfiguration(evidence, configurations) {
  return configurations.filter(c=>c.effective_from<=date).sort((a,b)=>
   b.effective_from.localeCompare(a.effective_from)||String(b.created_at).localeCompare(String(a.created_at)))[0]||null;
 }
+// Revaluation is explicit and independent of a frozen original forecast.
+export function historicalCostConfiguration(evidence, configurations, audit = []) {
+ const starts=(evidence.works||[]).map(w=>Date.parse(w.start)).filter(Number.isFinite);
+ const stamp=starts.length?Math.min(...starts):Date.parse(evidence.date||evidence.baseline?.capturedAt);
+ const explicitId=audit.find(row=>row.details?.configurationId)?.details.configurationId;
+ return configurations.filter(c=>c.id===explicitId||c.apply_to_history===true&&Number.isFinite(stamp)&&Date.parse(c.created_at)>=stamp)
+  .sort((a,b)=>String(b.created_at).localeCompare(String(a.created_at))||String(b.id).localeCompare(String(a.id)))[0]||null;
+}
 export function historicalConsumption(evidence) {
  return issuedMaterials(evidence).filter(m=>m.kind==="Raw");
 }

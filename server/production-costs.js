@@ -11,7 +11,7 @@ import { createProgremesClient } from "./progremes-readonly-client.js";
 import { readAllRows, readRowsByIds } from "./private-orders-workbench.js";
 import { calculateRecord, allocateBulkCosts, validateSettings, number, sumKnown } from "../src/features/production-costs/cost-engine.js";
 import { withCustomerNames } from "../src/features/production-costs/search.js";
-import { applicableConfiguration } from "../src/features/production-costs/history.js";
+import { applicableConfiguration, historicalCostConfiguration } from "../src/features/production-costs/history.js";
 import { resolveOctRevenue } from "../src/features/production-costs/commercial-revenue.js";
 import { handleCostAI, approvedCostSettings } from "./ai/production-costs.js";
 import { readStationHistory, stationHistorySummary } from "./production-station-history.js";
@@ -88,15 +88,15 @@ export async function handleProductionCosts(req,body,{readOnly=false,sessionFact
   }
   if(!/^\d{4}-\d{2}-\d{2}$/.test(body.effectiveFrom||""))throw fail("Data di decorrenza obbligatoria.");
   const configuration=check(await admin.from("production_cost_configurations").insert({
-   settings,effective_from:body.effectiveFrom,created_by:profile.id,note:String(body.note||"").slice(0,2000)
+   settings,effective_from:body.effectiveFrom,created_by:profile.id,note:String(body.note||"").slice(0,2000),apply_to_history:body.applyToHistory===true
   }).select().single());
   check(await admin.rpc("production_cost_assign_missing_configurations"));
   if(body.applyToHistory===true){
    const history=await readAllRows(()=>admin.from("production_cost_records").select("*").order("mes_order_id"));
-   const targets=history.filter(r=>!r.evidence.baseline&&configurationFor(r.evidence,[configuration]));
+   const targets=history;
    for(let offset=0;offset<targets.length;offset+=100)check(await admin.from("production_cost_adjustments").insert(
     targets.slice(offset,offset+100).map(r=>({mes_order_id:r.mes_order_id,details:{configurationId:configuration.id},
-     reason:"Applicazione esplicita della versione costi allo storico ricostruito",created_by:profile.id}))));
+     reason:"Applicazione esplicita della versione costi a tutte le lavorazioni pregresse",created_by:profile.id}))));
   }
   return {configuration};
  }
@@ -189,13 +189,16 @@ export async function handleProductionCosts(req,body,{readOnly=false,sessionFact
   return {saved:true};
  }
  if(op!=="list"&&!privateReport)throw fail("Operazione non disponibile.");
- const [records,configs]=await Promise.all([
-  readAllRows(()=>admin.from("production_cost_records").select("*").order("mes_order_id")),readConfigurations(admin)]);
+ const [records,configs,adjustments]=await Promise.all([
+  readAllRows(()=>admin.from("production_cost_records").select("*").order("mes_order_id")),readConfigurations(admin),
+  readAllRows(()=>admin.from("production_cost_adjustments").select("*").order("created_at",{ascending:false}).order("id"))]);
  const companyCalendar=await readCostCalendar(admin);
  for(const config of configs)config.settings={...config.settings,companyCalendar};
  const recovered=recoverFormulaLinks(records.map(r=>r.evidence));
  for(let i=0;i<records.length;i++)records[i].evidence=recovered[i];
  const visible=scoped(records,session.scope);
+ const revalued=new Map(visible.map(r=>[r.mes_order_id,historicalCostConfiguration(r.evidence,configs,adjustments.filter(a=>a.mes_order_id===r.mes_order_id))]));
+ const revaluedIds=new Set([...revalued.values()].filter(Boolean).map(c=>c.id));
  const today=new Intl.DateTimeFormat("en-CA",{timeZone:"Europe/Rome",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
  const policy=activeStationPolicy(configs,today);
  const needsHistory=policy||configs.some(c=>c.settings?.laborRules?.station?.basis==="historical_productivity");
@@ -206,16 +209,16 @@ export async function handleProductionCosts(req,body,{readOnly=false,sessionFact
   needsFillingHistory?readFillingHistory(admin,{persist:!readOnly,settings:fillingPolicy?.settings,companyCalendar}):null
  ]);
  const fillingHistory=fillingHistorySummary(sourceFillingHistory),fillingHistoriesByConfig=new Map();
- if(needsFillingHistory&&!fillingPolicy&&sourceFillingHistory&&!sourceFillingHistory.error){
-  await Promise.all(configs.filter(c=>c.settings?.laborRules?.filling?.basis==="historical_pieces").map(async c=>{
-   fillingHistoriesByConfig.set(c.id,fillingHistorySummary(await readFillingHistory(admin,{persist:!readOnly,request:async()=>[sourceFillingHistory],settings:c.settings,companyCalendar})));
+ if(needsFillingHistory&&sourceFillingHistory&&!sourceFillingHistory.error){
+  await Promise.all(configs.filter(c=>c.settings?.laborRules?.filling?.basis==="historical_pieces"&&(!fillingPolicy||revaluedIds.has(c.id))).map(async c=>{
+   fillingHistoriesByConfig.set(c.id,c.id===fillingPolicy?.id?fillingHistory:fillingHistorySummary(await readFillingHistory(admin,{persist:false,request:async()=>[sourceFillingHistory],settings:c.settings,companyCalendar})));
   }));
  }
  const history=stationHistorySummary(sourceHistory);
  const historiesByConfig=new Map();
- if(needsHistory&&!policy&&sourceHistory&&!sourceHistory.error){
-  await Promise.all(configs.filter(c=>c.settings?.laborRules?.station?.basis==="historical_productivity").map(async c=>{
-   historiesByConfig.set(c.id,stationHistorySummary(await readStationHistory(admin,{persist:!readOnly,request:async()=>[sourceHistory],settings:c.settings,companyCalendar})));
+ if(needsHistory&&sourceHistory&&!sourceHistory.error){
+  await Promise.all(configs.filter(c=>c.settings?.laborRules?.station?.basis==="historical_productivity"&&(!policy||revaluedIds.has(c.id))).map(async c=>{
+   historiesByConfig.set(c.id,c.id===policy?.id?history:stationHistorySummary(await readStationHistory(admin,{persist:false,request:async()=>[sourceHistory],settings:c.settings,companyCalendar})));
   }));
  }
  const currentWorks=new Map((sourceHistory?.works||[]).map(w=>[w.id,w]));
@@ -236,7 +239,7 @@ export async function handleProductionCosts(req,body,{readOnly=false,sessionFact
 
  }
  const ids=visible.map(x=>x.mes_order_id);
- const adjustments=await readAllRows(()=>admin.from("production_cost_adjustments").select("*").order("created_at",{ascending:false}).order("id"));
+
  const allocations=await readAllRows(()=>admin.from("production_cost_invoice_allocations").select("*").order("id"));
  const allowedAllocations=allocations.filter(a=>ids.includes(a.mes_order_id));
  const invoiceLines=await readRowsByIds(caller,"mexal_fatture_vendita_righe","id",allowedAllocations.map(a=>a.invoice_line_id));
@@ -264,10 +267,12 @@ export async function handleProductionCosts(req,body,{readOnly=false,sessionFact
   matches.push(...automaticInvoiceMatches(e,allEvidence,linkedHeaders,linkedLines,allocations));
   const commercial={...oct,invoiceRevenue:sumKnown(matches.map(x=>x.amount)),invoicedQuantity:matches.length&&matches.every(x=>x.quantity!=null)?matches.reduce((s,x)=>s+x.quantity,0):null,invoices:matches};
   const audit=adjustments.filter(a=>a.mes_order_id===r.mes_order_id);
-  const overrideId=!e.baseline?audit.find(a=>a.details?.configurationId)?.details.configurationId:null;
-  const config=configs.find(c=>c.id===overrideId)||configs.find(c=>c.id===r.configuration_id)||configurationFor(e,configs);
-  const stationContext=policy||config?.settings?.laborRules?.station?.basis==="historical_productivity"?{policy:policy?{id:policy.id,effective_from:policy.effective_from,settings:{laborHourly:policy.settings.laborHourly,laborRules:policy.settings.laborRules}}:null,history:policy?history:historiesByConfig.get(config?.id)||history}:null;
-  const fillingContext=fillingPolicy||config?.settings?.laborRules?.filling?.basis==="historical_pieces"?fillingPolicyContext(fillingPolicy,fillingPolicy?fillingHistory:fillingHistoriesByConfig.get(config?.id)||fillingHistory):null;
+  const override=revalued.get(r.mes_order_id);
+  const config=override||configs.find(c=>c.id===r.configuration_id)||configurationFor(e,configs);
+  const stationPolicy=override?(config.settings?.laborRules?.station?.basis==="historical_productivity"?config:null):policy;
+  const piecePolicy=override?(config.settings?.laborRules?.filling?.basis==="historical_pieces"?config:null):fillingPolicy;
+  const stationContext=stationPolicy||config?.settings?.laborRules?.station?.basis==="historical_productivity"?{policy:stationPolicy,history:historiesByConfig.get(stationPolicy?.id||config?.id)||history}:null;
+  const fillingContext=piecePolicy||config?.settings?.laborRules?.filling?.basis==="historical_pieces"?fillingPolicyContext(piecePolicy,fillingHistoriesByConfig.get(piecePolicy?.id||config?.id)||fillingHistory):null;
   return {...calculateRecord(e,config,latestCostAdjustment(audit),commercial,undefined,stationContext,fillingContext),audit,refreshedAt:r.refreshed_at};
  });
  const calculated=allocateBulkCosts(calc);

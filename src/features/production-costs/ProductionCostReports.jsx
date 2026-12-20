@@ -9,6 +9,7 @@ import {conclusionDate,splitSaliDiIschia} from "./summary-totals";
 import {InvoiceCells,InvoiceHeaders,InvoiceBalance,invoiceDifference} from "./InvoiceSummary";
 import CostSummaryCards from "./CostSummaryCards";
 import { useCallback,useEffect, useMemo, useRef, useState } from "react";
+import {subscribeCostConfigurationChanges} from './configuration-events.js';
 import MaterialsComparison from "./MaterialsComparison";
 import {currentDetailRecord} from "./detail-record";
 import { RefreshCw, Search } from "lucide-react";
@@ -90,7 +91,9 @@ export default function ProductionCostReports(){
  const autoWatcher=useRef(null);
  const [autoUpdating,setAutoUpdating]=useState(false);
  const mounted=useRef(true);useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;syncAbort.current?.abort();};},[]);
- const load=useCallback(async(signal)=>{const r=await action(token,"list",{},{signal,timeoutMs:90000});if(mounted.current){setRecords(r.records);setCanWrite(r.canWrite);}},[token]);
+ const loadSequence=useRef(0);
+ const load=useCallback(async(signal)=>{const sequence=++loadSequence.current;const r=await action(token,"list",{},{signal,timeoutMs:90000});if(mounted.current&&sequence===loadSequence.current){setRecords(r.records);setCanWrite(r.canWrite);}},[token]);
+ useEffect(()=>subscribeCostConfigurationChanges(()=>{if(token)load().catch(e=>{if(mounted.current)setError(e.message);});}),[token,load]);
  useEffect(()=>{
   if(!token)return;let initial=true,active=true;
   const watcher=watchCostHistory({isBusy:()=>Boolean(syncAbort.current),onError:e=>{if(active)setError(e.message);},run:async signal=>{

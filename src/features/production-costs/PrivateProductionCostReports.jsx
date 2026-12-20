@@ -1,4 +1,5 @@
 import CostInfo from "./CostInfo";
+import {subscribeCostConfigurationChanges} from './configuration-events.js';
 import CostTotals from "./CostTotals";
 import PrivateReportTable,{PrivateInvoiceCells as InvoiceCells,PrivateInvoiceHeaders as InvoiceHeaders,PrivateBalance} from './PrivateReportTable';
 import {hasNegativePrivateBalance,matchesPrivateDates} from './private-report';
@@ -11,7 +12,8 @@ import './production-costs.css';
 export default function PrivateProductionCostReports(){
  const {session}=useAuth(),token=session?.access_token;
  const [records,setRecords]=useState([]),[query,setQuery]=useState(''),[selected,setSelected]=useState(null),[error,setError]=useState(''),[loading,setLoading]=useState(true),[revision,setRevision]=useState(0),[invoiceState,setInvoiceState]=useState('all'),[month,setMonth]=useState(''),[from,setFrom]=useState(''),[to,setTo]=useState('');
- useEffect(()=>{if(!token)return;let active=true;action(token,'private-list').then(r=>{if(active){setRecords(r.records);setError('');setSelected(null);}}).catch(e=>{if(active)setError(e.message);}).finally(()=>{if(active)setLoading(false);});return()=>{active=false;};},[token,revision]);
+ useEffect(()=>{if(!token)return;let active=true;action(token,'private-list').then(r=>{if(active){setRecords(r.records);setError('');setSelected(current=>current?r.records.find(row=>row.id===current.id&&hasNegativePrivateBalance(row))||null:null);}}).catch(e=>{if(active)setError(e.message);}).finally(()=>{if(active)setLoading(false);});return()=>{active=false;};},[token,revision]);
+ useEffect(()=>subscribeCostConfigurationChanges(()=>{if(token){setLoading(true);setRevision(value=>value+1);}}),[token]);
  const filtered=useMemo(()=>records.filter(r=>r.state==='Conclusa'&&matchesPrivateDates(r,{month,from,to})&&(invoiceState==='all'||(invoiceState==='available'?r.invoiceValue!=null:r.invoiceValue==null))&&[r.order,r.customer,r.articleCode,r.description,...r.octReferences,...(r.invoiceReferences||[])].join(' ').toLocaleLowerCase('it-IT').includes(query.toLocaleLowerCase('it-IT'))),[records,query,invoiceState,month,from,to]);
  const rows=filtered.filter(r=>!r.isSali),saliRows=filtered.filter(r=>r.isSali);
  const negativeRows=rows.filter(hasNegativePrivateBalance);

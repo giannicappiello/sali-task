@@ -22,12 +22,19 @@ export function latestRealizedProducts(evidences) {
 }
 
 export function latestOrderPrices(headers, lines) {
-  const byHeader = new Map(headers.filter(h => code(h.mexal_sigla) === 'OC' && h.mexal_numero != null && !h.mexal_eliminato_il &&
-    !['BOZZA','ANNULLATO','ANNULLATA','CANCELLED'].includes(code(h.stato))).map(h => [String(h.id), h]));
+  // Imported, already-issued Mexal orders may retain Workspace's default
+  // "bozza" status. A real positive Mexal number establishes the issued OC;
+  // local unsent drafts have no such reference and remain excluded.
+  const byHeader = new Map(headers.filter(h => code(h.mexal_sigla) === 'OC' && Number.isSafeInteger(Number(h.mexal_numero)) && Number(h.mexal_numero) > 0 &&
+    !['ANNULLATO','ANNULLATA','CANCELLED'].includes(code(h.stato))).map(h => [String(h.id), h]));
   const groups = new Map();
   for (const line of lines) {
     const header = byHeader.get(String(line.ordine_id)), unit = estimateUnit(line.unita_misura_oct);
-    if (!header || !unit || line.mexal_attiva === false || line.riga_descrittiva || line.riga_spedizione || !(number(line.quantita) > 0)) continue;
+    // Whole-document archival preserves its last issued prices. Individually
+    // removed lines must not become eligible again when that OC is archived.
+    const retiredWithOrder = header?.mexal_eliminato_il && line.mexal_ritirata_il &&
+      Number.isFinite(Date.parse(header.mexal_eliminato_il)) && Date.parse(header.mexal_eliminato_il) === Date.parse(line.mexal_ritirata_il);
+    if (!header || !unit || line.mexal_attiva === false && !retiredWithOrder || line.riga_descrittiva || line.riga_spedizione || !(number(line.quantita) > 0)) continue;
     const key = identity(header.codice_cliente, line.codice_articolo, unit);
     const candidate = groups.get(key), stamp = [String(header.data_ordine || ''), Number(header.mexal_anno) || 0, Number(header.mexal_numero), String(header.id)];
     const compare = candidate ? stamp.reduce((result, value, i) => result || (typeof value === 'number' ? value - candidate.stamp[i] : value.localeCompare(candidate.stamp[i])), 0) : 1;
@@ -39,7 +46,7 @@ export function latestOrderPrices(headers, lines) {
     const quantity = group.lines.reduce((sum, line) => sum + Number(line.quantita), 0);
     const amount = sumKnown(group.lines.map(line => number(line.imponibile_riga) ?? (number(line.prezzo_netto) == null ? null : Number(line.prezzo_netto) * Number(line.quantita))));
     return [key, {price: amount == null ? null : amount / quantity, date: group.header.data_ordine,
-      reference: [group.header.mexal_sigla, group.header.mexal_serie, group.header.mexal_numero].join('/')}];
+      reference: [group.header.mexal_sigla, group.header.mexal_serie, group.header.mexal_numero].join('/'), archived: Boolean(group.header.mexal_eliminato_il)}];
   }));
 }
 
@@ -76,7 +83,7 @@ export function buildEstimateRows(evidences, context, headers, lines) {
     return {id, customerCode: e.customerCode, customer: e.customerName || e.customerCode, articleCode: e.articleCode,
       description: e.articleName || e.description || '', unit, cost: estimate.cost, price,
       difference: estimate.cost == null || price == null ? null : Math.round((price - estimate.cost) * 1e6) / 1e6,
-      orderReference: order?.reference || '', orderDate: order?.date || null, quantity: estimate.quantity,
+      orderReference: order?.reference || '', orderDate: order?.date || null, orderArchived: order?.archived || false, quantity: estimate.quantity,
       sourceProduction: e.orderNumber, formulaRevision: estimate.formulaRevision,
       issues: [...estimate.issues, ...(!order ? ['OC non disponibile per cliente, articolo e unità.'] : price == null ? ['Prezzo netto dell’ultimo OC non disponibile.'] : [])]};
   });

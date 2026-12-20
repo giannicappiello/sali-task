@@ -28,6 +28,19 @@ test('finito: MP e packaging aggiornati, filling medio una volta, entrambi i mar
   assert.equal(result.cost, 1); // (200 + 300 + 160 + 160 + 100 + 80) / 1000
   assert.deepEqual(result.issues, []);
 });
+
+test('preventivi ricalcolati con nuovi target e costi correnti anche su formule storiche congelate', () => {
+  const context = estimateContext();
+  context.configuration = {apply_to_history:false,settings:{...settings,laborHourly:20,
+    pieceMargins:{filling:.1,cartoning:.05},machines:settings.machines.map(m=>({...m,gainPerShift:200}))}};
+  for (const [finished, expected] of [[false,7.2],[true,1.49]]) {
+    const source=estimateFixture(finished);
+    source.baseline.stationObjectives=[{machineId:1,gainPerShift:9999}];
+    const before=structuredClone(source);
+    assert.equal(estimateProduct(source,context).cost,expected);
+    assert.deepEqual(source,before);
+  }
+});
 test('prezzi o lavorazioni mancanti non producono un preventivo parziale spacciato per completo', () => {
   const context = estimateContext(); context.articles.delete('MP1');
   assert.equal(estimateProduct(estimateFixture(), context).cost, null);
@@ -43,14 +56,37 @@ test('una riga per cliente/prodotto/unità, solo realizzati e ultima chiusura', 
 });
 const header = (id, day, extra = {}) => ({id, codice_cliente: 'C1', mexal_sigla: 'OC', mexal_serie: 2, mexal_numero: Number(id), data_ordine: day, stato: 'evaso', ...extra});
 const line = (orderId, extra = {}) => ({id: `${orderId}-1`, ordine_id: orderId, codice_articolo: 'SL1', unita_misura_oct: 'KG', quantita: 10, prezzo_netto: 7, ...extra});
-test('ultimo OC esatto per cliente e unità, sconti netti, righe ripetute ponderate e bozze escluse', () => {
-  const prices = latestOrderPrices([header('1','2026-12-01'), header('2','2026-12-10'), header('3','2026-12-19',{stato:'bozza'}), header('4','2026-12-20',{codice_cliente:'C2'})],
+test('ultimo OC esatto per cliente e unità, sconti netti, righe ripetute ponderate e bozze senza OC escluse', () => {
+  const prices = latestOrderPrices([header('1','2026-12-01'), header('2','2026-12-10'), header('3','2026-12-19',{stato:'bozza',mexal_numero:null}), header('4','2026-12-20',{codice_cliente:'C2'})],
     [line('1'), line('2',{imponibile_riga:50}), line('2',{id:'2-2',quantita:30,imponibile_riga:150}), line('3',{prezzo_netto:99}), line('4',{prezzo_netto:88})]);
   assert.equal(prices.get(JSON.stringify(['C1','SL1','KG'])).price, 5);
   assert.equal(prices.get(JSON.stringify(['C1','SL1','KG'])).reference, 'OC/2/2');
   assert.equal(prices.get(JSON.stringify(['C2','SL1','KG'])).price, 88);
   assert.equal(prices.has(JSON.stringify(['C1','SL1','PZ'])), false);
 });
+test('OC Mexal emessi importati come bozza: usa l’ultimo numero reale, non esclude il prezzo', () => {
+  const prices=latestOrderPrices([
+    header('1','2026-07-22',{stato:'bozza',mexal_numero:273}),
+    header('2','2026-11-24',{stato:'bozza',mexal_numero:673}),
+    header('3','2026-12-20',{stato:'bozza',mexal_numero:null}),
+    header('4','2026-12-21',{stato:'bozza',mexal_numero:0}),
+    header('5','2026-12-22',{stato:'annullato',mexal_numero:700}),
+  ],[line('1',{quantita:4000,prezzo_netto:.66,imponibile_riga:2640}),line('2',{quantita:4000,prezzo_netto:.58,imponibile_riga:2320}),line('3'),line('4'),line('5')]);
+  const latest=prices.get(JSON.stringify(['C1','SL1','KG']));
+  assert.equal(latest.price,.58);assert.equal(latest.reference,'OC/2/673');
+});
+test('prezzi OC archiviati conservati; righe rimosse prima dell’archiviazione escluse', () => {
+  const archived = '2026-12-05T02:16:39.401260Z';
+  const headers = [header('1','2026-08-03',{mexal_eliminato_il:archived,stato:'bozza',mexal_numero:410})];
+  const key = JSON.stringify(['C1','SL1','KG']);
+  const retained = line('1',{mexal_attiva:false,mexal_ritirata_il:archived,prezzo_netto:1.49});
+  const prices = latestOrderPrices(headers,[retained,line('1',{mexal_attiva:false,mexal_ritirata_il:'2026-12-01T00:00:00Z',prezzo_netto:99})]);
+  assert.equal(prices.get(key).price,1.49);
+  assert.equal(prices.get(key).archived,true);
+  assert.equal(latestOrderPrices(headers,[{...retained,mexal_ritirata_il:null}]).size,0);
+  assert.equal(latestOrderPrices([{...headers[0],stato:'annullato'}],[retained]).size,0);
+});
+
 test('zero è un prezzo; prezzo assente sull’ultimo OC non ripiega su vecchi prezzi', () => {
   const headers = [header('1','2026-12-01'), header('2','2026-12-02')], key = JSON.stringify(['C1','SL1','KG']);
   assert.equal(latestOrderPrices(headers, [line('1'),line('2',{prezzo_netto:null})]).get(key).price, null);

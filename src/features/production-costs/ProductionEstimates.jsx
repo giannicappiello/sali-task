@@ -2,34 +2,37 @@ import {useEffect, useMemo, useState} from 'react';
 import {useAuth} from '../../contexts/AuthContext';
 import {action, date, quantity, unitMoney} from './client';
 import {estimateColumns, filterEstimates, estimateProfitability} from './estimates.js';
+import {subscribeCostConfigurationChanges} from './configuration-events.js';
 import CostInfo from './CostInfo';
 import './production-costs.css';
 import './production-estimates.css';
 
 const labels = {customer: 'Cliente', articleCode: 'Codice', description: 'Descrizione', cost: 'Costo preventivo', price: 'Prezzo applicato', difference: 'Differenza'};
 const EMPTY_ROWS = [];
-function EstimateTable({unit, rows, filters, setFilters, sort, setSort}) {
+function EstimateTable({unit, rows, filters, setFilters, sort, setSort, expanded, setExpanded}) {
   const suffix = unit === 'KG' ? '€/kg' : '€/pz';
-  return <section className="pc-panel pc-estimates-section" data-column-controls="off" data-report-total-policy="explicit">
-    <h2>{unit === 'KG' ? 'Semilavorati' : 'Prodotti finiti'} · {quantity(rows.length)} <small>{suffix}</small></h2>
+  return <details className="pc-panel pc-estimates-section" data-column-controls="off" data-report-total-policy="explicit" open={expanded} onToggle={event => setExpanded(event.currentTarget.open)}>
+    <summary><h2>{unit === 'KG' ? 'Semilavorati' : 'Prodotti finiti'} · {quantity(rows.length)} <small>{suffix}</small></h2></summary>
     <div className="pc-table-wrap"><table className="pc-estimates-table"><thead><tr>{estimateColumns.map(key => <th key={key} scope="col" aria-sort={sort.key !== key ? 'none' : sort.direction === 'asc' ? 'ascending' : 'descending'}>
       <button type="button" className="pc-estimate-sort" aria-label={`Ordina ${labels[key]} ${suffix}`} onClick={() => setSort({key, direction: sort.key === key && sort.direction === 'asc' ? 'desc' : 'asc'})}>{labels[key]} <span aria-hidden="true">{sort.key === key && sort.direction === 'desc' ? '↓' : '↑'}</span></button>
       <input aria-label={`Filtra ${labels[key]} ${suffix}`} placeholder="Filtra" value={filters[key] || ''} onChange={event => setFilters({...filters, [key]: event.target.value})}/>
     </th>)}</tr></thead><tbody>{rows.map(row => <tr key={row.id}>
       <td>{row.customer}<small>{row.customerCode}</small></td><td>{row.articleCode}</td><td>{row.description}</td>
       <td>{unitMoney(row.cost)} <CostInfo title={`Preventivo ${row.articleCode}`}><p>Distinta della produzione {row.sourceProduction || 'non identificata'}; quantità base: {quantity(row.quantity)} {row.unit}. Valorizzazione ai costi aggiornati disponibili, lavorazioni e margini configurati.</p>{row.issues.map(issue => <p key={issue}>{issue}</p>)}</CostInfo></td>
-      <td>{unitMoney(row.price)}<small>{row.orderReference}{row.orderDate ? ` · ${date(row.orderDate)}` : ''}</small></td>
+      <td>{unitMoney(row.price)}<small>{row.orderReference}{row.orderDate ? ` · ${date(row.orderDate)}` : ''}{row.orderArchived ? ' · OC storico archiviato' : ''}</small></td>
       <td className={row.difference < 0 ? 'pc-balance-negative' : ''}>{unitMoney(row.difference)}</td>
     </tr>)}</tbody></table></div>{!rows.length && <p>Nessun prodotto per i filtri impostati.</p>}
-  </section>;
+  </details>;
 }
 export default function ProductionEstimates() {
   const {session} = useAuth(), token = session?.access_token;
   const [response, setResponse] = useState(null), [search, setSearch] = useState(''), [customer, setCustomer] = useState('');
   const [filters, setFilters] = useState({}), [sort, setSort] = useState({key: 'customer', direction: 'asc'});
+  const [expanded, setExpanded] = useState({KG:false, PZ:false});
   const [revision, setRevision] = useState(0);
   const ready = response?.token === token && response?.revision === revision;
   const rows = ready ? response.rows : EMPTY_ROWS, loading = !ready, error = ready ? response.error : '', source = ready ? response.source : '';
+  useEffect(() => subscribeCostConfigurationChanges(() => {if (token) setRevision(value => value + 1);}), [token]);
   useEffect(() => {
     if (!token) return;
     const controller = new AbortController();
@@ -52,7 +55,7 @@ export default function ProductionEstimates() {
       <small>{profitability.comparable} prodotti confrontabili · {profitability.excluded} esclusi per dati mancanti</small>
     </section>
     {error && <p role="alert">{error}</p>}{loading ? <p role="status">Calcolo preventivi…</p> : <>
-      {['KG','PZ'].map(unit => <EstimateTable key={unit} unit={unit} rows={filtered.filter(row => row.unit === unit)} filters={filters} setFilters={setFilters} sort={sort} setSort={setSort}/>)}
+      {['KG','PZ'].map(unit => <EstimateTable key={unit} unit={unit} rows={filtered.filter(row => row.unit === unit)} filters={filters} setFilters={setFilters} sort={sort} setSort={setSort} expanded={expanded[unit]} setExpanded={value => setExpanded(previous => previous[unit] === value ? previous : {...previous, [unit]:value})}/>)}
       <p className="pc-muted">{source}</p>
     </>}
   </div>;

@@ -44,8 +44,8 @@ export async function readProductionEstimates(session, {stationReader = readStat
     settings?.laborRules?.station?.basis === 'historical_productivity' ? stationReader(admin, {persist: false, settings, companyCalendar}) : null,
     settings?.laborRules?.filling?.basis === 'historical_pieces' ? fillingReader(admin, {persist: false, settings, companyCalendar}) : null,
   ]);
-  const eligibleHeaders = headers.filter(h => code(h.mexal_sigla) === 'OC' && h.mexal_numero != null && !h.mexal_eliminato_il);
-  const lines = await readRowsByIds(caller, 'ordini_righe', 'ordine_id', eligibleHeaders.map(h => h.id), 'id,ordine_id,codice_articolo,unita_misura_oct,tipo_unita_misura_mexal,quantita,imponibile_riga,prezzo_netto,mexal_attiva,riga_descrittiva,riga_spedizione');
+  const eligibleHeaders = headers.filter(h => code(h.mexal_sigla) === 'OC' && Number.isSafeInteger(Number(h.mexal_numero)) && Number(h.mexal_numero) > 0);
+  const lines = await readRowsByIds(caller, 'ordini_righe', 'ordine_id', eligibleHeaders.map(h => h.id), 'id,ordine_id,codice_articolo,unita_misura_oct,tipo_unita_misura_mexal,quantita,imponibile_riga,prezzo_netto,mexal_attiva,mexal_ritirata_il,riga_descrittiva,riga_spedizione');
   const articleMap = new Map(articles.map(article => [code(article.codice_articolo), article]));
   const pricedLines = lines.map(line => ({...line, unita_misura_oct: resolveOctUnitOfMeasure({explicitUnit: line.unita_misura_oct, mexalUnitType: line.tipo_unita_misura_mexal, article: articleMap.get(code(line.codice_articolo))}).unit}));
   const customerNames = new Map(names.map(row => [code(row.codice_cliente), row.ragione_sociale]));

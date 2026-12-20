@@ -32,8 +32,8 @@ export function hasNegativePrivateBalance(row){
 }
 export function privateComparisons(rows){
  return [{key:'invoiceOc',label:'Fatturato su OC',left:'invoiceValue',right:'workedOct'},
- {key:'invoiceActual',label:'Fatturato su Consuntivo',left:'invoiceValue',right:'comparisonTotal'},
- {key:'ocActual',label:'OC su Consuntivo',left:'workedOct',right:'comparisonTotal'}].map(c=>{
+ {key:'invoiceActual',label:'Fatturato su costi consuntivi',left:'invoiceValue',right:'comparisonTotal'},
+ {key:'ocActual',label:'OC su costi consuntivi',left:'workedOct',right:'comparisonTotal'}].map(c=>{
  const items=rows.filter(r=>r[c.left]!=null&&r[c.right]!=null);
  return {...c,items,negativeCount:items.filter(r=>privateDifference(r[c.left],r[c.right])<0).length,positiveCount:items.filter(r=>privateDifference(r[c.left],r[c.right])>0).length,difference:items.length?Math.round(items.reduce((sum,r)=>sum+Math.min(privateDifference(r[c.left],r[c.right]),0),0)*100)/100:null,
  missingLeft:rows.filter(r=>r[c.left]==null).length,missingRight:rows.filter(r=>r[c.right]==null).length,excluded:rows.length-items.length};

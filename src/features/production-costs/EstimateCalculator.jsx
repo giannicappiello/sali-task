@@ -20,7 +20,7 @@ export default function EstimateCalculator({token,onClose}){
  }
  return <Modal title="Elabora Preventivo" onClose={onClose} className="pc-estimate-calculator" data-report-total-policy="explicit">
   <details className="pc-panel pc-estimates-section"><summary><h2>Prodotto Esistente</h2></summary>
-   <form onSubmit={event=>calculate(event,'existing')}><fieldset disabled={busy} className="pc-calculator-fields">
+   <form onSubmit={event=>calculate(event,'existing')}><fieldset disabled={busy} className="pc-calculator-fields pc-calculator-existing">
     <Field label="Codice Prodotto"><input required maxLength={30} value={existing.articleCode} onChange={event=>edit(setExisting,'articleCode',event.target.value)}/></Field>
     {numeric('Quantità in kg','kg',existing,setExisting,{disabled:existing.pieces!==''})}
     {numeric('Quantità in pz','pieces',existing,setExisting,{disabled:existing.kg!=='',step:1})}

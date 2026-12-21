@@ -71,7 +71,22 @@ export function estimateProduct(evidence, {configuration, articles, stationConte
   const calculated = calculateRecord(fresh, configuration, {}, {}, `${today}T12:00:00`, stationContext, fillingContext);
   const total = sumKnown([calculated.plannedTotal, calculated.plannedObjective, calculated.plannedPieceMargin]);
   if (total == null) issues.push('Costi lavorazioni, lavaggi o margini incompleti: verificare formula e impostazioni.');
-  return {cost: issues.length || total == null ? null : total / quantity, quantity, issues: [...new Set(issues)], formulaRevision: evidence.formulaRevision};
+  const cost = issues.length || total == null ? null : total / quantity;
+  const materialRows = (rows, kind) => rows.map(row => ({code:row.code,description:row.description || '',unit:row.unit || '',quantity:number(row.quantity),unitCost:number(row.unitCost),
+    amount:number(row.quantity) === null || Number(row.quantity)<0 || number(row.unitCost) === null ? null : Number(row.quantity)*Number(row.unitCost),kind}));
+  const phases = calculated.phases.map(p => ({phase:p.phase,machine:p.machine?.code || p.machine?.name || String(p.machineId),hours:p.plannedHours,
+    personHours:p.plannedCostPersonHours,pieces:p.plannedLaborPieces,laborUnitCost:p.laborUnitCost,
+    hourlyRate:p.plannedCostPersonHours>0 && p.plannedLabor!=null?p.plannedLabor/p.plannedCostPersonHours:number(configuration.settings.laborHourly),
+    laborIncluded:p.laborIncludedInFilling,labor:p.plannedLabor,washes:p.plannedWashes,washRate:number(p.machine?.washCost),wash:p.plannedWash,
+    objectiveTurns:p.formulaObjectiveTurns,objectiveRate:p.objectivePerTurn,objective:p.plannedGain}));
+  const pieces = sumKnown(phases.filter(p=>p.phase==='Confezionamento').map(p=>p.pieces));
+  const margins = phases.some(p=>p.phase==='Confezionamento') ? ['filling',...(calculated.hasCartoning?['cartoning']:[])].map(key=>({kind:key,rate:calculated.pieceMarginRates[key],quantity:pieces,
+    amount:pieces==null||calculated.pieceMarginRates[key]==null?null:pieces*calculated.pieceMarginRates[key]})) : [];
+  const detail = {materials:[...materialRows(calculated.plannedMaterialRows,'Materie prime'),...materialRows(calculated.plannedPackaging,'Packaging')],phases,margins,
+    materialCost:calculated.plannedMaterialCost,packagingCost:calculated.plannedPackagingCost,labor:calculated.plannedLabor,wash:calculated.plannedWash,
+    subtotal:calculated.plannedTotal,stationMargin:calculated.plannedObjective,pieceMargin:calculated.plannedPieceMargin,total:cost==null?null:total,
+    configurationDate:configuration.effective_from || null,valuationDate:today};
+  return {cost, quantity, detail, issues: [...new Set(issues)], formulaRevision: evidence.formulaRevision};
 }
 
 export function buildEstimateRows(evidences, context, headers, lines) {
@@ -79,13 +94,16 @@ export function buildEstimateRows(evidences, context, headers, lines) {
   return latestRealizedProducts(evidences).map(e => {
     const unit = estimateUnit(e.unit), id = identity(e.customerCode, e.articleCode, unit);
     const estimate = estimateProduct(e, context), order = prices.get(id);
-    const price = order?.price ?? null;
+    const article = context.articles.get(code(e.articleCode));
+    const listedPrice = number(article?.prezzo_listino);
+    const catalogPrice = estimateUnit(article?.unita_misura) === unit && listedPrice!=null && listedPrice>=0 ? listedPrice : null;
+    const price = order ? order.price : catalogPrice;
     return {id, customerCode: e.customerCode, customer: e.customerName || e.customerCode, articleCode: e.articleCode,
       description: e.articleName || e.description || '', unit, cost: estimate.cost, price,
       difference: estimate.cost == null || price == null ? null : Math.round((price - estimate.cost) * 1e6) / 1e6,
       orderReference: order?.reference || '', orderDate: order?.date || null, orderArchived: order?.archived || false, quantity: estimate.quantity,
-      sourceProduction: e.orderNumber, formulaRevision: estimate.formulaRevision,
-      issues: [...estimate.issues, ...(!order ? ['OC non disponibile per cliente, articolo e unità.'] : price == null ? ['Prezzo netto dell’ultimo OC non disponibile.'] : [])]};
+      sourceProduction: e.orderNumber, formulaRevision: estimate.formulaRevision, detail:estimate.detail || null, priceSource:order?'oc':catalogPrice!=null?'article':null,
+      issues: [...estimate.issues, ...(!order && catalogPrice==null ? ['OC e prezzo anagrafica articolo Mexal non disponibili per questa unità.'] : order && price == null ? ['Prezzo netto dell’ultimo OC non disponibile.'] : [])]};
   });
 }
 

@@ -38,7 +38,7 @@ export async function readProductionEstimates(session, {stationReader = readStat
   ]).map(row => row.code)].filter(Boolean))];
   const settings = configuration?.settings;
   const [articles, headers, names, station, filling] = await Promise.all([
-    readCodeRows(admin, 'ordini_prodotti_cache', 'codice_articolo', articleCodes, 'codice_articolo,costo_ultimo,unita_misura,sincronizzato_il'),
+    readCodeRows(admin, 'ordini_prodotti_cache', 'codice_articolo', articleCodes, 'codice_articolo,costo_ultimo,prezzo_listino,unita_misura,sincronizzato_il'),
     readRowsByIds(caller, 'ordini_testate', 'codice_cliente', customers, 'id,codice_cliente,mexal_sigla,mexal_serie,mexal_numero,mexal_anno,data_ordine,stato,mexal_eliminato_il'),
     readCodeRows(admin, 'crm_classified_customers', 'codice_cliente', customers, 'codice_cliente,ragione_sociale'),
     settings?.laborRules?.station?.basis === 'historical_productivity' ? stationReader(admin, {persist: false, settings, companyCalendar}) : null,

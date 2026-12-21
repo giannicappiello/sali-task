@@ -29,6 +29,38 @@ test('finito: MP e packaging aggiornati, filling medio una volta, entrambi i mar
   assert.deepEqual(result.issues, []);
 });
 
+test('dettaglio preventivo riconcilia distinta, fasi, margini e costo unitario senza consumi consuntivi',()=>{
+ for(const finished of [false,true]){
+  const result=estimateProduct(estimateFixture(finished),estimateContext()),d=result.detail;
+  const sum=rows=>rows.reduce((total,row)=>total+row.amount,0);
+  assert.equal(sum(d.materials.filter(row=>row.kind==='Materie prime')),d.materialCost);
+  assert.equal(sum(d.materials.filter(row=>row.kind==='Packaging')),d.packagingCost);
+  assert.equal(d.phases.reduce((total,p)=>total+p.labor,0),d.labor);
+  assert.equal(d.phases.reduce((total,p)=>total+p.wash,0),d.wash);
+  assert.equal(d.phases.filter(p=>p.phase==='Semilavorato').reduce((total,p)=>total+p.objective,0),d.stationMargin);
+  assert.equal(sum(d.margins),d.pieceMargin);
+  assert.equal(d.subtotal+d.stationMargin+d.pieceMargin,d.total);
+  assert.equal(d.total/result.quantity,result.cost);
+  assert.deepEqual(d.materials.map(m=>m.quantity),finished?[100,1000,1000]:[100]);
+  assert.deepEqual(d.margins.map(m=>m.kind),finished?['filling','cartoning']:[]);
+  assert.equal('works' in d,false);assert.equal('configuration' in d,false);
+ }
+ const incomplete=estimateContext();incomplete.articles.delete('MP1');
+ const missing=estimateProduct(estimateFixture(),incomplete);assert.equal(missing.cost,null);assert.equal(missing.detail.total,null);assert.equal(missing.detail.materials[0].amount,null);
+});
+
+test('senza OC usa il prezzo anagrafica Mexal nella stessa unità, mantenendo la precedenza degli OC',()=>{
+ const context=estimateContext();context.articles.set('SL1',{unita_misura:'KG',prezzo_listino:8});
+ const build=(headers=[],lines=[])=>buildEstimateRows([estimateFixture()],context,headers,lines)[0];
+ assert.equal(build().price,8);assert.equal(build().priceSource,'article');assert.equal(build().difference,3.4);
+ assert.equal(build([header('1','2026-12-01')],[line('1')]).price,7);
+ assert.equal(build([header('1','2026-12-01')],[line('1',{prezzo_netto:0})]).price,0);
+ assert.equal(build([header('1','2026-12-01')],[line('1',{prezzo_netto:null})]).price,null);
+ context.articles.set('SL1',{unita_misura:'PZ',prezzo_listino:8});assert.equal(build().price,null);
+ context.articles.set('SL1',{unita_misura:'KG',prezzo_listino:0});assert.equal(build().price,0);
+ for(const price of [null,-1]){context.articles.set('SL1',{unita_misura:'KG',prezzo_listino:price});assert.equal(build().price,null);}
+});
+
 test('preventivi ricalcolati con nuovi target e costi correnti anche su formule storiche congelate', () => {
   const context = estimateContext();
   context.configuration = {apply_to_history:false,settings:{...settings,laborHourly:20,

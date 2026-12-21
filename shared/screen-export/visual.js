@@ -1,4 +1,4 @@
-import html2canvas from 'html2canvas';
+import html2canvas from 'html2canvas-pro';
 import { tableHeaders } from './capture.js';
 
 export function addVisualTotals(report) {
@@ -48,7 +48,7 @@ export async function renderVisualPages(report, { signal, progress = () => {} } 
   const doc=report.visualRoot.ownerDocument;
   const host=doc.createElement('div'); host.dataset.reportExport='';
   // A separate rendering surface leaves the live application's layout untouched.
-  host.style.cssText='position:fixed;left:0;top:0;z-index:-2147483647;pointer-events:none;background:white;overflow:visible;contain:layout style';
+  host.style.cssText='position:fixed;left:0;top:0;z-index:-2147483647;pointer-events:none;background:white;overflow:visible;contain:layout';
   host.style.width=report.visualRoot.style.width; host.append(report.visualRoot); doc.body.append(host);
   const resourceUrls=[];
   try {

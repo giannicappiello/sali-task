@@ -416,7 +416,7 @@ export default function CommercialPivotAnalysis({ source }) {
     doc.setLineWidth(0.5);
     doc.line(14, 45, pageWidth - 14, 45);
     if (view === "chart" && chartExportRef.current && chartMetric) {
-      const { default: html2canvas } = await import("html2canvas");
+      const { default: html2canvas } = await import("html2canvas-pro");
       const chartElement = chartExportRef.current;
       const canvas = await html2canvas(chartElement, {
         backgroundColor: "#ffffff",

@@ -32,6 +32,7 @@
     "ajv-formats": "^3.0.1",
     "docxtemplater": "^3.69.3",
     "html2canvas": "^1.4.1",
+    "html2canvas-pro": "2.6.9",
     "jspdf": "^4.2.1",
     "jspdf-autotable": "^5.0.8",
     "lucide-react": "^1.23.0",

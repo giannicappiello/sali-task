@@ -29,7 +29,8 @@ export default function EstimateCalculator({token,onClose}){
    </fieldset></form>
   </details>
   <details className="pc-panel pc-estimates-section"><summary><h2>Nuovo Prodotto</h2></summary>
-   <form onSubmit={event=>calculate(event,'new')}><fieldset disabled={busy} className="pc-calculator-fields">
+   <form onSubmit={event=>calculate(event,'new')}><fieldset disabled={busy} className="pc-calculator-fields pc-calculator-new">
+    <div className="pc-calculator-row-scroll"><div className="pc-calculator-new-row" style={{'--pc-calculator-columns':(source==='fp'?2:4)+(type==='bulk'?2:6)}}>
     <Field label="Base formula"><select value={source} onChange={event=>{setSource(event.target.value);setResult(null);setError('');}}><option value="fp">FP esistente</option><option value="cost">Costo formula</option></select></Field>
     {source==='fp'?<Field label="Codice FP esistente"><input required maxLength={30} value={fresh.articleCode} onChange={event=>edit(setFresh,'articleCode',event.target.value)}/></Field>:<>
      {numeric('Costo formula (€/kg)','formulaCost',fresh,setFresh,{required:true})}
@@ -43,8 +44,9 @@ export default function EstimateCalculator({token,onClose}){
      {numeric('Volume di riempimento per pezzo (ml)','volumeMl',fresh,setFresh,{required:true,min:.001})}
      {numeric('Costo pack completo (€/pz)','packCost',fresh,setFresh,{required:true})}
      <label className="pc-calculator-check"><input type="checkbox" checked={fresh.cartoning} onChange={event=>edit(setFresh,'cartoning',event.target.checked)}/>È prevista astucciatura</label>
-     <p>Il peso determina i kg di formula; il volume serve a scegliere la linea compatibile. Il costo pack comprende anche l’astuccio, quando previsto.</p>
     </>}
+    </div></div>
+    {type==='finished'&&<p>Il peso determina i kg di formula; il volume serve a scegliere la linea compatibile. Il costo pack comprende anche l’astuccio, quando previsto.</p>}
     <button className="pc-primary" type="submit">Elabora preventivo</button>
    </fieldset></form>
   </details>

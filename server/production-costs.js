@@ -1,5 +1,6 @@
 import {fillingPolicyContext} from "../src/features/production-costs/objective-policy.js";
 import {readProductionEstimates} from './production-estimates.js';
+import {calculateProductionEstimate} from './production-estimate-calculation.js';
 import { editProductionDates } from "./production-date-editor.js";
 import {recoverInvoiceIdentity} from "./production-invoice-identity.js";
 import { recoverFormulaLinks } from "./production-formula-links.js";
@@ -49,7 +50,8 @@ export async function handleProductionCosts(req,body,{readOnly=false,sessionFact
  const op=body.operation||"list",isAI=["ai-propose","ai-history","ai-proposal"].includes(op),isConfig=isAI||["configuration","save-configuration","machines","station-history","filling-history"].includes(op);
  const write=isAI||["dates-read","dates-preview","dates-save","save-configuration","adjust","overtime","allocate-invoice"].includes(op);
  const privateReport=op==="private-list"||op==="private-sync";
- const session=await sessionFactory(req,op==="estimates"?"produzione.preventivi":privateReport?"produzione.consuntivi_private":isConfig?CONFIG:REPORT,write),{admin,caller,profile}=session;
+ const session=await sessionFactory(req,["estimates","calculate-estimate"].includes(op)?"produzione.preventivi":privateReport?"produzione.consuntivi_private":isConfig?CONFIG:REPORT,write),{admin,caller,profile}=session;
+ if(op==="calculate-estimate")return calculateProductionEstimate(session,body.input);
  if(op==="estimates")return readProductionEstimates(session);
  if(isAI)return handleCostAI(req,body,session);
  if(["dates-read","dates-preview","dates-save"].includes(op)){

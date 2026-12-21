@@ -10,7 +10,7 @@ export function formulaObjectiveBasis(evidence,machineId) {
  const rows=(timing?.operations||[]).filter(r=>r.type==="Production"&&Number(r.impiantoId)===Number(machineId));
  const lots=rows.length===1?numeric(rows[0].lotCount):null;
  const perLot=hours>0?hours/8:minutes>0?minutes/480:null;
- const turns=formulaVersionId>0&&perLot>0&&Number.isSafeInteger(lots)&&lots>0?perLot*lots:null;
+ const turns=(formulaVersionId>0||timing?.hypothetical===true)&&perLot>0&&Number.isSafeInteger(lots)&&lots>0?perLot*lots:null;
  return {turns,formulaVersionId,source:frozen?"frozen_formula":"linked_formula_reconstruction",historical: Boolean(frozen)&&turns!==null};
 }
 

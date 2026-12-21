@@ -8,7 +8,7 @@ import {fillingPolicyContext} from '../src/features/production-costs/objective-p
 import {buildEstimateRows, latestRealizedProducts} from '../src/features/production-costs/estimates.js';
 
 const code = value => String(value || '').trim().toUpperCase();
-async function readCodeRows(client, table, column, values, fields) {
+export async function readCodeRows(client, table, column, values, fields) {
   const rows = [], codes = [...new Set(values.filter(Boolean))];
   for (let start = 0; start < codes.length; start += 100) rows.push(...await readAllRows(() => client.from(table).select(fields).in(column, codes.slice(start, start + 100)).order(column)));
   return rows;

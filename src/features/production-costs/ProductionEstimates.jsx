@@ -5,6 +5,7 @@ import {estimateColumns, filterEstimates, estimateProfitability} from './estimat
 import {subscribeCostConfigurationChanges} from './configuration-events.js';
 import CostInfo from './CostInfo';
 import EstimateDetail from './EstimateDetail';
+import EstimateCalculator from './EstimateCalculator';
 import './production-costs.css';
 import './production-estimates.css';
 
@@ -32,6 +33,7 @@ export default function ProductionEstimates() {
   const [filters, setFilters] = useState({}), [sort, setSort] = useState({key: 'customer', direction: 'asc'});
   const [expanded, setExpanded] = useState({KG:false, PZ:false});
   const [selectedId,setSelectedId] = useState(null);
+  const [calculatorOpen,setCalculatorOpen] = useState(false);
   const [revision, setRevision] = useState(0);
   const ready = response?.token === token && response?.revision === revision;
   const rows = ready ? response.rows : EMPTY_ROWS, loading = !ready, error = ready ? response.error : '', source = ready ? response.source : '';
@@ -51,7 +53,7 @@ export default function ProductionEstimates() {
   return <div className="pc-page pc-private-report pc-estimates">
     <section className="pc-panel pc-estimates-search"><label className="pc-field"><span>Ricerca rapida totale</span><input type="search" value={search} onChange={event => setSearch(event.target.value)} placeholder="Cliente, codice, descrizione, OC o importo…"/></label>
       <label className="pc-field"><span>Cliente</span><select value={customer} onChange={event => setCustomer(event.target.value)}><option value="">Tutti i clienti</option>{customers.map(([code, name]) => <option key={code} value={code}>{name} · {code}</option>)}</select></label>
-      <button type="button" disabled={loading} onClick={() => setRevision(value => value + 1)}>Aggiorna</button><button type="button" onClick={() => {setSearch(''); setCustomer(''); setFilters({});}}>Azzera filtri</button>
+      <button type="button" disabled={loading} onClick={() => setRevision(value => value + 1)}>Aggiorna</button><button type="button" onClick={()=>setCalculatorOpen(true)}>Elabora Preventivo</button><button type="button" onClick={() => {setSearch(''); setCustomer(''); setFilters({});}}>Azzera filtri</button>
     </section>
     <section className="pc-panel pc-estimates-kpi" aria-label="Redditività"><h2>Redditività <CostInfo title="Redditività"><p>Somma delle differenze prezzo applicato meno costo preventivo sulle sole righe filtrate. Il prezzo viene dall’ultimo OC del cliente e prodotto; in assenza di OC si usa il listino 1 dell’anagrafica articolo Mexal nella stessa unità. I valori €/kg e €/pz sono mantenuti distinti. Non è un margine totale di fatturato.</p></CostInfo></h2>
       <div><span>Semilavorati · €/kg</span><strong className={profitability.bulk < 0 ? 'pc-balance-negative' : ''}>{loading ? '—' : unitMoney(profitability.bulk)}</strong></div>
@@ -63,5 +65,6 @@ export default function ProductionEstimates() {
       <p className="pc-muted">{source}</p>
     </>}
     {selected && <EstimateDetail row={selected} onClose={()=>setSelectedId(null)}/>}
+    {calculatorOpen&&<EstimateCalculator token={token} onClose={()=>setCalculatorOpen(false)}/>}
   </div>;
 }

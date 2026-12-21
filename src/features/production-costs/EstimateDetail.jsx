@@ -7,11 +7,11 @@ function laborBasis(phase) {
   if (phase.laborUnitCost != null) return `${count(phase.pieces)} pz × ${unitMoney(phase.laborUnitCost)}/pz`;
   return `${count(phase.personHours)} ore/uomo × ${unitMoney(phase.hourlyRate)}/ora`;
 }
-export default function EstimateDetail({row,onClose}) {
+export default function EstimateDetail({row,onClose,embedded=false}) {
   const d=row.detail,unit=row.unit==='KG'?'€/kg':'€/pz';
-  return <Modal title={`Calcolo preventivo · ${row.articleCode}`} onClose={onClose} className="pc-estimate-detail" data-report-total-policy="explicit">
+  const content=<>
     <p>{row.customer} · {row.description}</p>
-    <p>Produzione di riferimento: {row.sourceProduction || 'Non disponibile'} · Formula: {row.formulaRevision || 'Non disponibile'} · Quantità prevista: <strong>{count(row.quantity)} {row.unit}</strong></p>
+    <p>{row.selection?'Base di calcolo':'Produzione di riferimento'}: {row.sourceProduction || 'Non disponibile'} · Formula: {row.formulaRevision || 'Non disponibile'} · Quantità prevista: <strong>{count(row.quantity)} {row.unit}</strong></p>
     {d && <p>Costi aggiornati al {date(d.valuationDate)} · Configurazione costi: {d.configurationDate?date(d.configurationDate):'corrente'}. Tutti gli importi sono IVA esclusa.</p>}
     {row.issues?.length>0 && <div className="pc-estimate-issues"><h3>Dati da verificare</h3><ul>{row.issues.map(issue=><li key={issue}>{issue}</li>)}</ul></div>}
     {!d ? <p>Dettaglio non disponibile: distinta, quantità base o configurazione costi mancanti.</p> : <>
@@ -35,5 +35,6 @@ export default function EstimateDetail({row,onClose}) {
       </tbody><tfoot><tr><th>Totale preventivo</th><td>{money(d.total)}</td></tr><tr><th>Quantità prevista</th><td>{count(row.quantity)} {row.unit}</td></tr><tr><th>Costo preventivo ({unit})</th><td>{unitMoney(row.cost)}</td></tr></tfoot></table></div>
       <p>Calcolo unitario: {unitMoney(d.total)} ÷ {count(row.quantity)} {row.unit} = <strong>{unitMoney(row.cost)} {unit}</strong>.</p>
     </>}
-  </Modal>;
+  </>;
+  return embedded?<section className="pc-estimate-detail" data-report-total-policy="explicit">{content}</section>:<Modal title={`Calcolo preventivo · ${row.articleCode}`} onClose={onClose} className="pc-estimate-detail" data-report-total-policy="explicit">{content}</Modal>;
 }

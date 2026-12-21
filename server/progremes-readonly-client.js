@@ -11,6 +11,10 @@ const MAX_STATUS_LENGTH = 64;
 const COMMON_PAGED_PARAMETERS = ["page", "pageSize", "search"];
 
 const RESOURCE_DEFINITIONS = Object.freeze({
+  "production-estimate-source": Object.freeze({
+    path: "production-estimate-source", internal: true, parameters: Object.freeze(["articleCode"]),
+    fields: Object.freeze(["contractVersion","resources","product","formula","generatedAt"]), single: true,
+  }),
   "production-cost-station-history": Object.freeze({
     path: "production-cost-station-history", internal: true, parameters: Object.freeze([]), collection: true,
     fields: Object.freeze(["generatedAt","asOfLocal","periodStart","periodEnd","completedWorks","calendarShifts","productivity","mixingOperatorsCount","error","works","calendar"]),
@@ -278,6 +282,9 @@ export function validateProgremesQuery(resource, rawQuery = {}) {
         throw new ProgremesClientError("INVALID_QUERY", "Il parametro search supera la lunghezza consentita.", { status: 400 });
       }
       if (value) query.set(name, value);
+    } else if (name === "articleCode") {
+      if (value.length > 30 || [...value].some(c=>c.charCodeAt(0)<32)) throw new ProgremesClientError("INVALID_QUERY", "Codice articolo non valido.", {status:400});
+      query.set(name,value);
     } else if (name === "status") {
       if (!value || value.length > MAX_STATUS_LENGTH || !/^[\p{L}\p{N}_ -]+$/u.test(value)) {
         throw new ProgremesClientError("INVALID_QUERY", "Il parametro status non e valido.", { status: 400 });
@@ -399,6 +406,10 @@ function sanitizeHealth(payload) {
  */
 function sanitizeResponse(resource, payload) {
   const definition = RESOURCE_DEFINITIONS[resource];
+  if (definition.single) {
+    if (!payload || payload.contractVersion!==1 || !Array.isArray(payload.resources) || definition.fields.some(field=>!(field in payload))) return null;
+    return Object.fromEntries(definition.fields.map(field=>[field,payload[field]]));
+  }
   if (definition.health) return sanitizeHealth(payload);
   if (definition.collection) return sanitizeCollection(payload, definition.fields, definition.optionalFields);
   return definition.fields === null ? sanitizeStatus(payload) : sanitizePaged(payload, definition.fields, definition.optionalFields);
@@ -450,6 +461,10 @@ export function createProgremesClient(options = {}) {
           redirect: "error",
         });
         if (!response.ok) {
+          if (resource==='production-estimate-source' && response.status===400) {
+            const detail=await response.json().catch(()=>({}));
+            throw new ProgremesClientError('INVALID_ESTIMATE',typeof detail.error==='string'?detail.error.slice(0,400):'Dati prodotto MES non validi.',{status:400,upstreamStatus:400});
+          }
           throw new ProgremesClientError(
             "UPSTREAM_HTTP_ERROR",
             "ProgreMES ha rifiutato la richiesta read-only.",

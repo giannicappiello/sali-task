@@ -12,7 +12,7 @@ export default function CommercialReportUpload({batch,request,onUploaded}) {
    const base64=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(',')[1]);reader.onerror=()=>reject(Error('Lettura PDF non riuscita.'));reader.readAsDataURL(file);});
    const current=state.missing.find(row=>row.artifactKey===target.key);
    const result=await request({action:'upload',batchId:batch.id,artifactKey:target.key,period:batch.period,network:target.network,source:target.source,base64,sha256:hash,verified:verified[target.key]===true,expectedUploadHash:current.uploadHash,replaceIncomplete:replace[target.key]===true});
-   setMessage(result.status==='queued'?'Lotto completo e accodato. Verificare lo stato degli invii.':`PDF di ${target.name} caricato e verificato.`);
+   setMessage(result.deliveryMode==='as_ready'?(result.dispatch==='dispatch_requested'?'PDF verificato. Invio richiesto per i soli destinatari del PDF.':'PDF verificato. Recapito non ancora confermato.'):result.status==='queued'?'Lotto completo e accodato. Verificare lo stato degli invii.':`PDF di ${target.name} caricato e verificato.`);
    await refresh();await onUploaded();
   }catch(e){setError(e.message+' Prima di riprovare, aggiorna lo stato del lotto.');}
   finally{setBusy(false);}
@@ -20,7 +20,7 @@ export default function CommercialReportUpload({batch,request,onUploaded}) {
  if(batch.status!=='requested')return null;
  return <section className="panel" style={{padding:20,marginBottom:20}}>
   <h2>Carica PDF nel lotto {batch.period}</h2>
-  <p>Carica il PDF finale già verificato. I destinatari restano quelli del piano approvato. L’ultimo PDF completa il lotto e avvia l’invio quando dovuto.</p>
+  <p>Carica il PDF finale già verificato. {batch.as_ready_revision?'Workspace accoda ciascun PDF solo per i destinatari previsti, senza inviarlo prima della finestra approvata.':'L’ultimo PDF completa il lotto e avvia l’invio quando dovuto.'}</p>
   {error&&<p role="alert">{error}</p>}{message&&<p role="status">{message}</p>}
   <button type="button" disabled={busy} onClick={()=>refresh().catch(e=>setError(e.message))}>Aggiorna stato caricamenti</button>
   {state&&<p>{state.files.length} PDF finalizzati su {batch.manifest.length}.</p>}

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import {resolveMexalSku} from './sku.mjs';
 import {withinTenCents} from './money-policy.mjs';
+import {layoutAddress} from './address-layout.mjs';
 
 const text = value => String(value ?? '').trim();
 function fail(message) { throw new Error(message); }
@@ -107,7 +108,7 @@ export function documentPayload(plan, customerCode, config) {
   }
   const rows = fn => plan.lines.map((line, i) => [i + 1, fn(line, i)]);
   const delivery=plan.customer.shipping.address_1?plan.customer.shipping:plan.customer.billing;
-  const extra=config.addressMaxLength&&[delivery.address_1,delivery.address_2].filter(Boolean).join(', ').length>config.addressMaxLength?delivery.address_2:'';
+  const extra=layoutAddress(delivery,config.addressMaxLength).overflow;
   if(extra.length>64)fail('Indicazioni consegna troppo lunghe per i campi Mexal verificati.');
   const reference=plan.reference+(extra.length>30?` | Porto+: ${extra.slice(30)}`:'');
   if(reference.length>50)fail('Indicazioni consegna eccedono lo spazio disponibile nelle note OC.');

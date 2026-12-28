@@ -59,6 +59,31 @@ test('indirizzo lungo conserva via e civico e tutte le indicazioni nelle note ri
  api.clients[0].descr_nota[0][1]='TRONCATO';await assert.rejects(adapter.verifyCustomer('501.12345',p.customer),/indicazioni aggiuntive/);j.close();
 });
 
+test('istruzioni oltre 64 caratteri usano lo spazio indirizzo senza perdere parole nelle note cliente e OC',async()=>{
+ const order=exampleOrder(),instructions='Casa sita in ztl, NON si vede da fuori bisogna entrare in un vialetto privato';
+ for(const address of [order.billing,order.shipping]){address.address_1='Via Vespucci, 11';address.address_2=instructions;}
+ const p=prepareOrder(order,options),c={...testConfig(),addressMaxLength:48},api=fakeApi(),j=new Journal(':memory:');
+ const a=new MexalAdapter(api,c);await syncOrder(p,{mexal:a,config:c,journal:j,dryRun:false});
+ const notes=api.clients[0].descr_nota.map(([,v])=>v.replace(/^SDI:/,'')).join('');
+ assert(api.clients[0].bill_address_1.length<=48);assert(notes.length<=64);
+ assert.equal(api.clients[0].bill_address_1+' '+notes,'Via Vespucci, 11, '+instructions);
+ const port=api.orders[0].descr_porto[0][1]+(api.orders[0].nota[0][1].split(' | Porto+: ')[1]||'');
+ assert.equal(api.destinations[0].address_1+' '+port,'Via Vespucci, 11, '+instructions);
+ assert.equal(p.customer.billing.address_2,instructions);j.close();
+});
+
+test('destinatario lungo conserva il nome intero in descrizione e riusa il riferimento limitato verificato',async()=>{
+ const order=exampleOrder();order.shipping.company='';order.shipping.first_name='Vittoria Fragapane c/o La Nuova';order.shipping.last_name='Posta';
+ const p=prepareOrder(order,options),c={...testConfig(),destinationReferenceMaxLength:36,destinationAllocateNumericId:true},api=fakeApi();
+ c.contract.destination.fields.first_name={field:'riferimento',encoding:'scalar',sources:['first_name','last_name']};
+ c.contract.destination.fields.displayName=binding('descrizione');
+ const a=new MexalAdapter(api,c);await a.preflight(p,c);
+ const first=await a.prepareDestination('501.12345',p),saved=api.destinations[0];
+ assert.equal(saved.riferimento.length,36);assert(saved.descrizione.includes(order.shipping.first_name)&&saved.descrizione.includes(order.shipping.last_name));
+ assert.equal(await a.prepareDestination('501.12345',p),first);assert.equal(api.destinations.length,1);
+ saved.descrizione=saved.descrizione.slice(0,-1);await assert.rejects(a.prepareDestination('501.12345',p),/Rilettura differente/);
+});
+
 test('guest già cliente per identità fiscale univoca riusa anagrafica senza cambiare codice alternativo',async()=>{
  const order=exampleOrder();order.customer_id=0;const p=prepareOrder(order,options),c={...testConfig(),externalPrefix:'WOO-'},api=fakeApi();
  api.clients.push({codice:'501.77',vat:p.customer.vat,bill_country:'IT',externalId:'WOO-GUEST-13720',data_ult_mod:'20261026 080000'});
@@ -83,6 +108,18 @@ test('codice fiscale normalizzato in maiuscolo senza cambiare sorgente o hash',a
  assert.equal(api.clients[0].fiscalCode,'RSSMRA80A01H501U');assert.equal(p.customer.fiscalCode,original);
 });
 
+test('rettifica SDI vuoto autorizzata per un solo ordine conserva PEC e hash e verifica il salvataggio',async()=>{
+ const order=exampleOrder();order.meta_data=order.meta_data.filter(m=>!['codice_univoco','billing_sdi','billing_codice_univoco','_billing_sdi'].includes(m.key));order.meta_data.push({key:'codice_univoco',value:'0000'});
+ const p=prepareOrder(order,options),hash=p.hash,c={...testConfig(),orderSdiOverrides:{[p.orderId]:{sourceValue:'0000',value:''}}},api=fakeApi(),a=new MexalAdapter(api,c);
+ await a.preflight(p,c);const code=await a.ensureCustomer(p.customer);await a.verifyCustomer(code,p.customer);
+ assert.equal(api.clients[0].sdi,'');assert.equal(api.clients[0].pec,p.customer.pec);assert.equal(p.customer.sdi,'0000');assert.equal(p.hash,hash);
+ api.clients[0].sdi='0000000';await a.verifyCustomer(code,p.customer);
+ api.clients[0].sdi='0000';await assert.rejects(a.verifyCustomer(code,p.customer),/SDI diverso/);
+ api.clients[0].sdi='ABCDEFG';await assert.rejects(a.verifyCustomer(code,p.customer),/SDI diverso/);
+ const changed=structuredClone(p);changed.customer.sdi='ABCDEFG';assert.throws(()=>a.customerSource(changed.customer),/rettifica autorizzata/);
+ const other={...p,orderId:'99999'};await a.preflight(other,c);assert.equal(a.customerSource(other.customer).sdi,'0000');
+});
+
 test('società: verifica ragione sociale e dati fiscali senza richiedere nome e cognome di persona fisica',async()=>{
  const p=prepareOrder(exampleOrder(),options),c=testConfig(),api=fakeApi();
  c.contract.customer.fields.type={field:'gest_per_fisica',encoding:'scalar',values:{azienda:'N',privato:'S'}};
@@ -97,6 +134,16 @@ test('riconciliazione esplicita DIRECT a BtoC limitata al conto e alla identità
  const a=new MexalAdapter(api,c);await a.preflight(p,c);assert.equal(await a.ensureCustomer(p.customer),'501.77');await a.verifyCustomer('501.77',p.customer);assert.equal(api.clients[0].externalId,'BtoC');
  c.customerAlternateOverrides[99].customerCode='501.78';await a.preflight(p,c);await assert.rejects(a.ensureCustomer(p.customer),/altro collegamento/);
  c.customerAlternateOverrides[99].customerCode='501.77';api.clients[0].vat='different';await a.preflight(p,c);await assert.rejects(a.ensureCustomer(p.customer,{expectedCode:'501.77'}),/Cliente di recupero/);
+});
+
+test('duplicato fiscale confermato: usa solo il cliente scelto e conserva DIRECT',async()=>{
+ const p=prepareOrder(exampleOrder(),options),api=fakeApi(),c={...testConfig(),externalPrefix:'WOO-',customerIdentityOverrides:{'IT|00000000000':{customerCode:'501.77',excludedCustomerCodes:['501.66'],alternate:'DIRECT'}}};
+ api.clients.push({codice:'501.66',vat:p.customer.vat,bill_country:'IT',externalId:'',data_ult_mod:'20261116 120000'},{codice:'501.77',vat:p.customer.vat,bill_country:'IT',externalId:'DIRECT',data_ult_mod:'20261116 120000'});
+ const a=new MexalAdapter(api,c);await a.preflight(p,c);assert.equal(await a.ensureCustomer(p.customer),'501.77');await a.verifyCustomer('501.77',p.customer);
+ assert.equal(api.clients[1].externalId,'DIRECT');assert.equal(api.clients[0].externalId,'');
+ api.clients.push({codice:'501.88',vat:p.customer.vat,bill_country:'IT'});
+ await assert.rejects(a.ensureCustomer(p.customer),/Ulteriore identità/);api.clients.pop();
+ api.clients[1].vat='another-vat';await assert.rejects(a.ensureCustomer(p.customer),/autorizzato non corrispondente/);
 });
 
 test('calcolo preventivo e rilettura applicano la stessa regola, con prova nel journal',async()=>{

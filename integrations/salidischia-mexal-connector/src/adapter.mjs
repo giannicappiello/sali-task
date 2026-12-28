@@ -1,5 +1,6 @@
 import { decimal } from './order.mjs';
 import {moneyVerification} from './money-policy.mjs';
+import {layoutAddress} from './address-layout.mjs';
 const text=value=>String(value??'').trim();
 const assert=(condition,message)=>{if(!condition)throw new Error(message);};
 const get=(object,path)=>path.split('.').reduce((node,key)=>node?.[key],object);
@@ -47,12 +48,6 @@ function verifyFields(actual,source,bindings) {
 }
 const addressFields=['first_name','last_name','company','address_1','address_2','postcode','city','state','country','phone','email'];
 const fiscalFields=['vat','fiscalCode','pec','sdi','type'];
-function splitAddress(address,limit){
-  if(!limit||[address.address_1,address.address_2].filter(Boolean).join(', ').length<=limit)return {address,notes:[]};
-  assert(address.address_1.length<=limit&&address.address_2.length<=64,'Indirizzo troppo lungo per i campi Mexal verificati.');
-  const chunks=address.address_2.match(/.{1,32}/gu)||[];
-  return {address:{...address,address_2:''},notes:chunks.map((part,i)=>[i+1,`SDI:${part}`])};
-}
 function verifyAddressNotes(actual,source){
   const notes=new Map(actual.descr_nota||[]);
   for(const [index,value]of source.addressNotes||[])assert(text(notes.get(index)).toUpperCase()===value.toUpperCase(),'Rilettura differente: indicazioni aggiuntive indirizzo.');
@@ -91,16 +86,29 @@ export class MexalAdapter {
   customerSource(customer){
     // Mexal rejects ':' in cod_alternativo. Keep the source plan/hash unchanged.
     const id=/^guest:\d+$/.test(customer.externalId)?customer.externalId.replace('guest:','GUEST-'):customer.externalId;
-    const split=splitAddress(customer.billing,this.config.addressMaxLength);
-    return {...customer,fiscalCode:text(customer.fiscalCode).toUpperCase().replace(/\s/g,''),billing:split.address,addressNotes:split.notes,displayName:customer.billing.company||[customer.billing.last_name,customer.billing.first_name].filter(Boolean).join(' '),externalId:this.resolvedCustomerExternalId||(this.config.externalPrefix?`${this.config.externalPrefix}${id}`:`${this.plan.site}|${id}`)};
+    const split=layoutAddress(customer.billing,this.config.addressMaxLength);
+    const sdiOverride=this.config.orderSdiOverrides?.[this.plan?.orderId];
+    if(sdiOverride)assert(sdiOverride.sourceValue===text(customer.sdi)&&sdiOverride.value==='','SDI diverso dalla rettifica autorizzata per questo ordine.');
+    return {...customer,...(sdiOverride?{sdi:''}:{}),fiscalCode:text(customer.fiscalCode).toUpperCase().replace(/\s/g,''),billing:split.address,addressNotes:split.notes,displayName:customer.billing.company||[customer.billing.last_name,customer.billing.first_name].filter(Boolean).join(' '),externalId:this.resolvedCustomerExternalId||(this.config.externalPrefix?`${this.config.externalPrefix}${id}`:`${this.plan.site}|${id}`)};
   }
   destinationSource(customer,customerCode){
     const source=customer.shipping;
     const shipping=source.address_1?{...source,first_name:source.first_name||customer.billing.first_name,last_name:source.last_name||customer.billing.last_name}:customer.billing;
     for(const key of ['address_1','postcode','city','country'])assert(shipping[key],`Destinazione incompleta: ${key}.`);
-    const split=splitAddress(shipping,this.config.addressMaxLength);
-    if(split.notes.length)assert(shipping.address_2.length<=64,'Indicazioni consegna troppo lunghe per i campi Mexal verificati.');
-    return {...split.address,displayName:shipping.company||[shipping.last_name,shipping.first_name].filter(Boolean).join(' '),customerCode,externalId:`${this.plan.reference}|spedizione`};
+    const split=layoutAddress(shipping,this.config.addressMaxLength);
+    const displayName=shipping.company||[shipping.last_name,shipping.first_name].filter(Boolean).join(' ');
+    const fullReference=[shipping.first_name,shipping.last_name].filter(Boolean).join(' '),limit=this.config.destinationReferenceMaxLength;
+    let contactReference;
+    if(limit&&fullReference.length>limit){
+      assert(Number.isSafeInteger(limit)&&limit>0&&this.contract.destination.fields.first_name?.field==='riferimento','Limite riferimento destinazione non verificato.');
+      assert(!shipping.company&&this.contract.destination.fields.displayName?.field==='descrizione'&&displayName.includes(shipping.first_name)&&displayName.includes(shipping.last_name),'Destinatario lungo non conservabile integralmente nella descrizione.');
+      contactReference=fullReference.slice(0,limit);
+    }
+    return {...split.address,displayName,...(contactReference!==undefined?{contactReference}:{}),customerCode,externalId:`${this.plan.reference}|spedizione`};
+  }
+  destinationBindings(source){
+    const fields=this.contract.destination.fields;
+    return source.contactReference===undefined?fields:{...fields,first_name:{...fields.first_name,sources:['contactReference']}};
   }
   async preflight(plan,config){
     this.plan=plan;
@@ -118,7 +126,7 @@ export class MexalAdapter {
     encodeFields(customer,c.customer.fields);
     const destination=this.destinationSource(plan.customer,'PREFLIGHT');
     for(const field of [...addressFields,'customerCode','externalId'])if(text(destination[field]))assert(c.destination.fields?.[field]||Object.values(c.destination.fields||{}).some(b=>b.sources?.includes(field)),`Mappatura destinazione assente: ${field}.`);
-    encodeFields(destination,c.destination.fields);
+    encodeFields(destination,this.destinationBindings(destination));
     assert(Number.isInteger(config.paymentCodes?.[plan.paymentMethod]),'Pagamento WooCommerce non mappato a Mexal.');
     if(config.customerDefaults)assert(Object.keys(config.customerDefaults).every(k=>['cod_listino','valuta'].includes(k))&&Number.isInteger(config.customerDefaults.cod_listino)&&config.customerDefaults.cod_listino>=1&&config.customerDefaults.cod_listino<=999&&(config.customerDefaults.valuta===undefined||config.customerDefaults.valuta===1),'Valori iniziali cliente non verificati.');
     for(const line of plan.lines){
@@ -149,7 +157,17 @@ export class MexalAdapter {
     const binding=c.fields.externalId;
     const externalMatches=rows.filter(row=>text(mappedValue(row,binding))===source.externalId);
     assert(externalMatches.length<=1,'Più clienti hanno lo stesso riferimento WooCommerce.');
-    const fiscalMatches=rows.filter(row=>text(mappedValue(row,c.fields['billing.country'])).toUpperCase()===source.billing.country.toUpperCase() && ['vat','fiscalCode'].some(key=>source[key] && fiscal(mappedValue(row,c.fields[key]),key==='vat'?source.billing.country:'')===fiscal(source[key],key==='vat'?source.billing.country:'')));
+    let fiscalMatches=rows.filter(row=>text(mappedValue(row,c.fields['billing.country'])).toUpperCase()===source.billing.country.toUpperCase() && ['vat','fiscalCode'].some(key=>source[key] && fiscal(mappedValue(row,c.fields[key]),key==='vat'?source.billing.country:'')===fiscal(source[key],key==='vat'?source.billing.country:'')));
+    // A confirmed duplicate is resolved only for this exact fiscal identity.
+    // Any additional, unreviewed match or conflicting site reference still blocks.
+    const identityKey=source.vat?`${source.billing.country.toUpperCase()}|${fiscal(source.vat,source.billing.country)}`:null;
+    const identityRule=identityKey?this.config.customerIdentityOverrides?.[identityKey]:null;
+    if(identityRule){
+      const selected=fiscalMatches.filter(row=>text(mappedValue(row,c.code))===identityRule.customerCode);
+      assert(selected.length===1,'Cliente fiscale autorizzato non corrispondente.');
+      assert(fiscalMatches.every(row=>text(mappedValue(row,c.code))===identityRule.customerCode||(identityRule.excludedCustomerCodes||[]).includes(text(mappedValue(row,c.code)))),'Ulteriore identità fiscale ambigua in Mexal.');
+      fiscalMatches=selected;
+    }
     assert(fiscalMatches.length<=1,'Identità fiscale ambigua in Mexal.');
     let row=externalMatches[0]||fiscalMatches[0];
     if(externalMatches[0] && fiscalMatches[0])assert(text(mappedValue(externalMatches[0],c.code))===text(mappedValue(fiscalMatches[0],c.code)),'Riferimento sito e dati fiscali identificano clienti differenti.');
@@ -162,10 +180,12 @@ export class MexalAdapter {
       // Explicit, per-account reconciliation only; a shared commercial label
       // must never become a global lookup key or permit a different fiscal identity.
       const override=this.config.customerAlternateOverrides?.[customer.externalId];
-      const authorizedAlternate=Boolean(override&&override.customerCode===code&&fiscalMatches[0]&&text(mappedValue(fiscalMatches[0],c.code))===code&&[override.previousAlternate,override.alternate].includes(oldExternal));
+      const preserveAlternate=Boolean(identityRule&&identityRule.customerCode===code&&oldExternal===identityRule.alternate);
+      const authorizedAlternate=preserveAlternate||Boolean(override&&override.customerCode===code&&fiscalMatches[0]&&text(mappedValue(fiscalMatches[0],c.code))===code&&[override.previousAlternate,override.alternate].includes(oldExternal));
       if(authorizedAlternate){
-        assert(text(override.alternate),'Codice alternativo autorizzato mancante.');
-        source.externalId=text(override.alternate);this.resolvedCustomerExternalId=source.externalId;
+        const alternate=preserveAlternate?identityRule.alternate:override.alternate;
+        assert(text(alternate),'Codice alternativo autorizzato mancante.');
+        source.externalId=text(alternate);this.resolvedCustomerExternalId=source.externalId;
       }
       // A returning guest has a different order ID. Reuse only the unique fiscal
       // match and preserve our existing alternate code; never match by name/email.
@@ -181,6 +201,7 @@ export class MexalAdapter {
     }
     if(expectedCode)assert(row&&text(mappedValue(row,c.code))===expectedCode,'Cliente di recupero non corrispondente: nessuna creazione consentita.');
     const payload=encodeFields(source,this.customerBindings(customer));
+    if(this.config.orderSdiOverrides?.[this.plan?.orderId])payload[c.fields.sdi.field]=encode(c.fields.sdi,'');
     if(source.addressNotes.length){
       assert(!row||(row.descr_nota||[]).every(([,v])=>!text(v)||/^SDI(?::|-A2 )/.test(text(v))),'Note cliente già occupate: impossibile salvare le indicazioni senza sovrascriverle.');
       payload.descr_nota=source.addressNotes;
@@ -211,15 +232,18 @@ export class MexalAdapter {
   async verifyCustomer(code,customer){
     const actual=record(await this.api.request(`/clienti/${encodeURIComponent(code)}`)),source=this.customerSource(customer);
     verifyFields(actual,source,this.customerBindings(customer));verifyAddressNotes(actual,source);
+    // The live Mexal endpoint persists an explicitly empty SDI as 0000000.
+    // Accept only this observed empty-field representation, with PEC verified above.
+    if(this.config.orderSdiOverrides?.[this.plan?.orderId])assert(source.pec&&['','0000000'].includes(text(mappedValue(actual,this.contract.customer.fields.sdi))),'SDI diverso dal vuoto o dal valore neutro Mexal.');
   }
   async prepareDestination(code,plan){
     const c=this.contract.destination,source=this.destinationSource(plan.customer,code);
-    const payload=encodeFields(source,c.fields);
+    const bindings=this.destinationBindings(source),payload=encodeFields(source,bindings);
     if(this.config.destinationAllocateNumericId){
       const rows=await this.collection('/indirizzi-spedizione');
       const matching=rows.filter(row=>text(mappedValue(row,c.fields.externalId))===source.externalId&&text(mappedValue(row,c.fields.customerCode))===code);
       assert(matching.length<=1,'Destinazione con riferimento sito ambiguo.');
-      if(matching.length){verifyFields(matching[0],source,c.fields);return text(mappedValue(matching[0],c.code));}
+      if(matching.length){verifyFields(matching[0],source,bindings);return text(mappedValue(matching[0],c.code));}
       const ids=rows.map(row=>text(mappedValue(row,c.code))).filter(id=>/^\d+$/.test(id)).map(Number);
       const next=Math.max(0,...ids)+1;assert(Number.isSafeInteger(next)&&String(next).length<=8,'Numerazione indirizzi esaurita.');
       payload[c.code.field]=encode(c.code,String(next));
@@ -227,7 +251,7 @@ export class MexalAdapter {
     // A new OC receives a dedicated delivery address. Uncertain creation is never retried.
     const response=await this.api.request('/indirizzi-spedizione',{method:'POST',payload});
     const destination=await this.resolveCreated(response,'/indirizzi-spedizione',c.code);
-    verifyFields(record(await this.api.request(`/indirizzi-spedizione/${encodeURIComponent(destination)}`)),source,c.fields);
+    verifyFields(record(await this.api.request(`/indirizzi-spedizione/${encodeURIComponent(destination)}`)),source,bindings);
     return destination;
   }
   async createOrder(payload){

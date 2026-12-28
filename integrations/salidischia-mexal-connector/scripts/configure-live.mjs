@@ -26,6 +26,7 @@ for(const[bindings,schema]of[[customerFields,help.clienti],[destinationFields,de
  const names=new Set(schema.dati.map(x=>x.nome));for(const binding of Object.values(bindings))if(!names.has(binding.field))throw new Error(`Campo assente nello schema reale: ${binding.field}`);
 }
 const config={site:process.env.WOO_URL,company:process.env.MEXAL_AZIENDA,year:Number(process.env.MEXAL_ANNO),module:'',series:1,warehouse:Number(process.env.MEXAL_MAGAZZINO),
+ addressMaxLength:48,destinationReferenceMaxLength:36,
  taxCodes:{1:'22'},priceDecimals:4,shippingTaxVerified:true,shippingTaxCode:'22',paymentCodes:{paypal:4,ppcp:4,ppcp_card:20,ppcp_googlepay:20,ppcp_applepay:20},articleUnit:'PZ',customerCodePrefix:'501',externalPrefix:'WOO-',customerDefaults:{cod_listino:1,valuta:1},customerPaymentFromOrder:true,
  importFrom:'2026-10-21',legacyReconciledThrough:13729,cutoverVerified:false,contractVerified:true,totalsServiceVerified:true,destinationAllocateNumericId:true,
  contract:{verified:true,customer:{code:b('codice'),fields:customerFields},destination:{code:b('id'),fields:destinationFields},article:{sku:b('codice'),unit:b('um_principale'),tax:b('alq_iva')},orderReference:b('nota'),orderCode:b('riferimento')},

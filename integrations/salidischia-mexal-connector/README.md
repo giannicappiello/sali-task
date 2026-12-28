@@ -4,6 +4,8 @@ Configurazione attivata il 21 ottobre 2026. Il task Windows `SaliDiIschia-Mexal-
 
 ## Comportamento
 
+Gli indirizzi lunghi usano il campo indirizzo (48 caratteri) e le note cliente/porto OC, conservando tutte le parole. Il riferimento del destinatario è limitato ai 36 caratteri osservati in Mexal soltanto quando il nome intero è conservato e riletto nella descrizione della stessa destinazione; una descrizione diversa blocca il riuso. Le rettifiche SDI restano esplicite per singolo ordine: `orderSdiOverrides` accetta solo il valore sorgente atteso e il vuoto, con PEC obbligatoriamente verificata. Il recupero dei tre blocchi di dicembre usa `scripts/recover-december-orders.mjs ID --write`, con backup, stato originario e controllo duplicati.
+
 - Nuovi ordini WooCommerce successivi al 13729, creati dal 21 ottobre 2026, in stato processing/completed e con data di pagamento.
 - Anagrafica con ragione sociale, nome/cognome, indirizzo completo, CAP, città, provincia, paese, telefono, email, partita IVA, codice fiscale, PEC e SDI disponibili sul sito. Destinazione separata dalla fatturazione.
 - Nuovi clienti: listino iniziale 1, valuta EURO 1 verificata sulla tabella Mexal e pagamento iniziale corrispondente all'ordine. I valori abituali dei clienti già esistenti vengono preservati. Cliente e indirizzo includono la nazionalità Mexal I per Italia; altre nazionalità richiedono mappatura esplicita prima dell'invio. L'indirizzo riceve una chiave numerica libera, con riuso soltanto del riferimento ordine esatto e dati riletti identici.

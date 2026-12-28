@@ -3,8 +3,8 @@ import { enrichOrderLinesWithBarcode } from "../../src/modules/orders/services/o
 import { readMyPharmaAvailability, splitMyPharmaOrder } from "./mypharma-stock-split.js";
 import { resolveMyPharmaAddress } from "./mypharma-delivery-address.js";
 import { enqueueMyPharmaAddressEmail } from "./order-email-queue.js";
+import { loginMyPharma, postMyPharma as post } from "./mypharma-client.js";
 
-const api = "https://api.mypharma.it";
 const jobs = "ordini_ph_mypharma";
 const partColumns = {
   principale: { state: "stato_principale", orderId: "mypharma_order_id" },
@@ -96,27 +96,6 @@ export function buildMyPharmaOrder(order, lines, userAgent = null) {
   };
 }
 
-async function post(path, body, fetchImpl) {
-  let response;
-  try {
-    response = await fetchImpl(api + path, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-      redirect: "error",
-      signal: AbortSignal.timeout(20_000),
-    });
-  } catch {
-    throw new Error("Connessione a MyPharma non riuscita.");
-  }
-  if (!response.ok) throw new Error(`MyPharma ha risposto con HTTP ${response.status}.`);
-  try {
-    return await response.json();
-  } catch {
-    throw new Error("Risposta MyPharma non valida.");
-  }
-}
-
 async function prepareOrder(db, orderId, fetchImpl, env, readAvailability) {
   const [{ data: order, error: orderError }, { data: lines, error: lineError }] = await Promise.all([
     db.from("ordini_testate")
@@ -147,9 +126,8 @@ async function prepareOrder(db, orderId, fetchImpl, env, readAvailability) {
   if (codes.some((code) => !code)) throw new Error("Codice articolo Mexal mancante nelle righe MyPharma.");
   if (!env.MYPHARMA_USERNAME?.trim() || !env.MYPHARMA_PASSWORD) throw new Error("Credenziali MyPharma non configurate.");
   const { indexes, ...parts } = splitMyPharmaOrder(payload, codes, await readAvailability(codes));
-  const login = await post("/user/logIn", { user: env.MYPHARMA_USERNAME.trim(), password: env.MYPHARMA_PASSWORD }, fetchImpl);
-  if (typeof login.token !== "string" || !login.token.trim()) throw new Error("Autenticazione MyPharma non riuscita.");
-  const lookup = await post("/external/viewClient", { token: login.token, client_partita_iva: vat }, fetchImpl);
+  const token = await loginMyPharma(env, fetchImpl);
+  const lookup = await post("/external/viewClient", { token, client_partita_iva: vat }, fetchImpl);
   const id = Number(lookup.cliente?.client_id);
   if (lookup.status !== "OK" || normalize(lookup.cliente?.client_partita_iva).replace(/^IT/, "") !== vat
     || !Number.isSafeInteger(id) || id <= 0) {
@@ -158,7 +136,7 @@ async function prepareOrder(db, orderId, fetchImpl, env, readAvailability) {
       : "Cliente MyPharma non trovato per partita IVA.");
   }
   const { addressId, difference } = resolveMyPharmaAddress(order, lookup.indirizzi, lookup.cliente);
-  const credentials = { token: login.token, id_client: id, id_address: addressId };
+  const credentials = { token, id_client: id, id_address: addressId };
   const pdfAllocation = {
     destinazione: difference?.myPharmaAddress,
     ...Object.fromEntries(Object.entries(parts).filter(([, part]) => part).map(([key, part]) => [

@@ -16,8 +16,19 @@ export function amazonTaxSnapshot(order) {
     vat_code:'N41',source:'amazon_tax',lines:rows};
 }
 
+export const confirmedArticleVat=order=>{
+  const policy=order.raw_summary?.cox_vat_policy;
+  return policy?.model==='ITALIAN_ARTICLE_VAT' && policy.source==='user_confirmed' && policy.vat_code==='22' && policy.amazon_order_id===order.external_id;
+};
+
 export function amazonCoxFinancials(order,lines) {
   const classification=order.raw_summary?.tax_collection;
+  // An explicit accounting decision is scoped to one order. Retain all Amazon
+  // source amounts; only the COX uses the confirmed Italian VAT code.
+  if(order.raw_summary?.cox_vat_policy){
+    if(classification || !confirmedArticleVat(order)) throw new Error('Conferma IVA italiana non valida per questo ordine Amazon.');
+    return {order,lines,vatCode:'22,0'};
+  }
   if(!classification) return {order,lines};
   if(classification.model!=='MARKETPLACE_FACILITATOR' || classification.vat_code!=='N41') throw new Error('Regime fiscale Amazon misto o non configurato: verificare il COX.');
   const gross=cents(order.gross_revenue),net=cents(order.net_revenue);

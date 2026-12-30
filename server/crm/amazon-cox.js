@@ -1,6 +1,6 @@
 import { prepareFifoLots } from './amazon-fifo.js';
 import { sameFirstDecimal } from '../../shared/moneyFirstDecimal.js';
-import { amazonCoxFinancials } from './amazon-tax.js';
+import { amazonCoxFinancials, confirmedArticleVat } from './amazon-tax.js';
 import { withinTenCents } from '../../integrations/salidischia-mexal-connector/src/money-policy.mjs';
 // COX uses gross prices (verified against the existing COX document contract).
 const text = value => String(value ?? '').trim();
@@ -12,7 +12,7 @@ export const COX_RESOURCE = '/documenti/movimenti-magazzino';
 
 // Explicit business instruction, 2026-11-02: France uses the Italian article VAT
 // already configured in Mexal. Amazon tax remains in the imported source data.
-const italianArticleVat=order=>order.marketplace==='A13V1IB3VIYZZH'&&!order.raw_summary?.tax_collection;
+const italianArticleVat=order=>(order.marketplace==='A13V1IB3VIYZZH'&&!order.raw_summary?.tax_collection)||confirmedArticleVat(order);
 function expectedArticleTax(payload){
   assert(payload?.cod_modulo==='X'&&Array.isArray(payload.cod_iva),'Aliquote COX italiane non disponibili.');
   const prices=new Map(payload.prezzo),quantities=new Map(payload.quantita),groups=new Map();
@@ -29,7 +29,8 @@ export function verifyAmazonMoney(order,totalCents,taxCents,payload) {
   const sourceTaxCents=sourceTotalCents!==null && netCents!==null ? sourceTotalCents-netCents : null;
   if(italianArticleVat(order)){
     const expectedTaxCents=expectedArticleTax(payload);
-    assert(Number.isSafeInteger(sourceTaxCents)&&sourceTaxCents>=0&&withinTenCents(totalCents,sourceTotalCents)&&withinTenCents(taxCents,expectedTaxCents),'Totale o IVA italiana Mexal oltre la tolleranza di 10 centesimi: COX non verificato.');
+    const confirmed=confirmedArticleVat(order),matches=confirmed?sameFirstDecimal:withinTenCents;
+    assert(Number.isSafeInteger(sourceTaxCents)&&sourceTaxCents>=0&&matches(totalCents,sourceTotalCents)&&matches(taxCents,expectedTaxCents),confirmed?'Totale/IVA italiana Mexal diversi alla prima cifra decimale dagli importi confermati: COX non verificato.':'Totale o IVA italiana Mexal oltre la tolleranza di 10 centesimi: COX non verificato.');
     return{policy:'italian_article_vat',sourceTotalCents,mexalTotalCents:totalCents,sourceTaxCents,expectedTaxCents,mexalTaxCents:taxCents,totalDifferenceCents:totalCents-sourceTotalCents,taxDifferenceCents:taxCents-sourceTaxCents};
   }
   assert(sameFirstDecimal(totalCents,sourceTotalCents) && sameFirstDecimal(taxCents,sourceTaxCents),
@@ -118,7 +119,7 @@ export function verifyAmazonCox(actual, payload, order) {
   const moneyVerification=verifyAmazonMoney(fiscal.order,cents(scalar(actual.tot_documento)),actualTax,payload);
   return { year: payload.data_documento.slice(0,4), series: Number(actual.serie), number: Number(actual.numero), date: payload.data_documento,
     ...(moneyVerification.totalDifferenceCents || moneyVerification.taxDifferenceCents ? {moneyVerification} : {}),
-    ...(fiscal.proof?{taxTreatment:fiscal.proof}:italianArticleVat(order)?{taxTreatment:{model:'ITALIAN_ARTICLE_VAT',source:'user_confirmed_2026-11-02',amazonTaxCents:moneyVerification.sourceTaxCents,expectedDocumentTaxCents:moneyVerification.expectedTaxCents,documentTaxCents:actualTax}}:{}) };
+    ...(fiscal.proof?{taxTreatment:fiscal.proof}:italianArticleVat(order)?{taxTreatment:{model:'ITALIAN_ARTICLE_VAT',source:confirmedArticleVat(order)?'user_confirmed':'user_confirmed_2026-11-02',...(confirmedArticleVat(order)?{amazonOrderId:order.external_id,vatCode:'22'}:{}),amazonTaxCents:moneyVerification.sourceTaxCents,expectedDocumentTaxCents:moneyVerification.expectedTaxCents,documentTaxCents:actualTax}}:{}) };
 }
 
 async function checked(result) { if (result.error) throw result.error; return result.data; }

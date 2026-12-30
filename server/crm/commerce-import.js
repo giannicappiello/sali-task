@@ -237,7 +237,10 @@ export async function fetchCommercePage(connection, secrets, previous, { fetcher
       const classifications=await loadTaxClassifications(rows.filter(row=>!row.raw_summary.tax_collection).map(row=>row.external_id));
       for(const row of rows) {
         const confirmed=classifications.get(row.external_id);
-        if(!row.raw_summary.tax_collection && confirmed?.source==='user_confirmed') row.raw_summary.tax_collection=confirmed;
+        const collection=confirmed?.tax_collection || confirmed;
+        if(!row.raw_summary.tax_collection && collection?.source==='user_confirmed') row.raw_summary.tax_collection=collection;
+        const policy=confirmed?.cox_vat_policy;
+        if(policy?.source==='user_confirmed' && policy.amazon_order_id===row.external_id) row.raw_summary.cox_vat_policy=policy;
       }
     } else rows=data.items.map(r=>amazonProduct(r,markets[state.marketplaceIndex]));
     next.token = data.pagination?.nextToken || null;

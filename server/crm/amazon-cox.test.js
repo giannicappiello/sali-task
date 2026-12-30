@@ -62,6 +62,29 @@ test('France uses verified Italian article VAT without changing Amazon gross pro
  assert.throws(()=>verifyAmazonCox({...a,tot_iva:[[1,null]]},p,fr),/IVA italiana/);
 });
 
+test('a confirmed 22% decision applies only to its order and preserves original Amazon amounts',()=>{
+ const imported={...order,external_id:'404-6087740-1254746',marketplace:'APJ6JRA9NG5V4',gross_revenue:31.35,net_revenue:25.91};
+ const sourceLines=[{...lines[0],line_revenue:31.35}];
+ const mapping=mappings.map(m=>({...m,marketplace:imported.marketplace}));
+ const before=buildAmazonCox(imported,sourceLines,mapping,articles,customer);
+ const actualBefore={...before,numero:123,tot_documento:[[1,31.35]],tot_iva:[[1,5.65]]};
+ assert.throws(()=>verifyAmazonCox(actualBefore,before,imported),/prima cifra/);
+ const confirmed={...imported,raw_summary:{cox_vat_policy:{model:'ITALIAN_ARTICLE_VAT',vat_code:'22',source:'user_confirmed',amazon_order_id:imported.external_id}}};
+ const p=buildAmazonCox(confirmed,sourceLines,mapping,articles,customer);
+ const result=verifyAmazonCox({...p,numero:123,tot_documento:[[1,31.35]],tot_iva:[[1,5.65]]},p,confirmed);
+ assert.deepEqual(p.cod_iva,[[1,'22,0']]);assert.equal(p.prezzo[0][1],15.675);
+ assert.equal(result.taxTreatment.amazonTaxCents,544);assert.equal(result.taxTreatment.documentTaxCents,565);assert.equal(result.taxTreatment.amazonOrderId,imported.external_id);assert.equal(result.taxTreatment.source,'user_confirmed');
+ assert.equal(confirmed.net_revenue,25.91);assert.equal(result.moneyVerification.totalDifferenceCents,0);
+ assert.throws(()=>verifyAmazonCox({...actualBefore,cod_iva:[[1,'21']]},p,confirmed),/cod_iva/);
+ assert.throws(()=>verifyAmazonCox({...actualBefore,tot_iva:[[1,5.44]]},p,confirmed),/IVA italiana/);
+ assert.throws(()=>verifyAmazonCox({...actualBefore,tot_documento:[[1,31.40]]},p,confirmed),/prima cifra/);
+ assert.throws(()=>verifyAmazonCox({...actualBefore,tot_iva:[[1,5.70]]},p,confirmed),/prima cifra/);
+ for(const change of [{amazon_order_id:'123-1234567-1234567'},{source:'amazon_tax'},{vat_code:'21'}]){
+  const invalid={...confirmed,raw_summary:{cox_vat_policy:{...confirmed.raw_summary.cox_vat_policy,...change}}};
+  assert.throws(()=>buildAmazonCox(invalid,sourceLines,mapping,articles,customer),/Conferma IVA italiana/);
+ }
+});
+
 function fixture({timeout=false,existing=false,claimed=true,failPreflight=false,wrongTotals=false,deliveryStatus="reconciliation_required"}={}) {
   const calls=[];let created=0;
   const db={

@@ -76,6 +76,8 @@ export function estimateProduct(evidence, {configuration, articles, stationConte
     amount:number(row.quantity) === null || Number(row.quantity)<0 || number(row.unitCost) === null ? null : Number(row.quantity)*Number(row.unitCost),kind}));
   const phases = calculated.phases.map(p => ({phase:p.phase,machine:p.machine?.code || p.machine?.name || String(p.machineId),hours:p.plannedHours,
     personHours:p.plannedCostPersonHours,pieces:p.plannedLaborPieces,laborUnitCost:p.laborUnitCost,
+    laborTurns:p.phase==='Semilavorato'?p.plannedTurns:null,
+    laborPerTurn:p.phase==='Semilavorato'&&p.plannedTurns>0&&p.plannedLabor!=null?p.plannedLabor/p.plannedTurns:null,
     hourlyRate:p.plannedCostPersonHours>0 && p.plannedLabor!=null?p.plannedLabor/p.plannedCostPersonHours:number(configuration.settings.laborHourly),
     laborIncluded:p.laborIncludedInFilling,labor:p.plannedLabor,washes:p.plannedWashes,washRate:number(p.machine?.washCost),wash:p.plannedWash,
     objectiveTurns:p.formulaObjectiveTurns,objectiveRate:p.objectivePerTurn,objective:p.plannedGain}));

@@ -45,7 +45,7 @@ test('calendario HR supporta festività e orari reali anche nel preventivo simul
  const ctx=context();ctx.calendar={companyCalendar:{versions:[{effectiveFrom:'2000-01-01',week:{1:[['08:00','16:00']],2:[['08:00','16:00']],3:[['08:00','16:00']],4:[['08:00','16:00']],5:[['08:00','16:00']],6:[],7:[]}}],exceptions:[],closures:[]},shifts:settings.shifts};
  const row=calculate({mode:'new',kg:100,formulaCost:2,thermal:'cold',turns:1},scenarioSource(),ctx);assert.equal(row.detail.stationMargin,100);assert.equal(row.detail.labor,160);
  ctx.calendar.companyCalendar.versions[0].week[1]=[['07:30','16:30']];
- const fullShift=calculate({mode:'new',kg:100,formulaCost:2,thermal:'cold',turns:1},scenarioSource(),ctx);assert.equal(fullShift.detail.phases[0].hours,9);assert.equal(fullShift.detail.labor,180);
+ const fullShift=calculate({mode:'new',kg:100,formulaCost:2,thermal:'cold',turns:1},scenarioSource(),ctx);assert.equal(fullShift.detail.phases[0].hours,9);assert.equal(fullShift.detail.phases[0].laborTurns,1);assert.equal(fullShift.detail.labor,160);
 });
 test('divisione in lotti dei prodotti finiti conserva pezzi interi entro capacità',()=>{
  const rows=[{id:1,type:'Miscelatore',minimumCapacity:0,maximumCapacity:1.9}];

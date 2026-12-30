@@ -5,6 +5,7 @@ const count = value => value == null ? 'Non disponibile' : quantity(value);
 function laborBasis(phase) {
   if (phase.laborIncluded) return 'Inclusa nel costo medio di riempimento';
   if (phase.laborUnitCost != null) return `${count(phase.pieces)} pz × ${unitMoney(phase.laborUnitCost)}/pz`;
+  if (phase.laborPerTurn != null) return `${count(phase.laborTurns)} turni × ${unitMoney(phase.laborPerTurn)}/turno`;
   return `${count(phase.personHours)} ore/uomo × ${unitMoney(phase.hourlyRate)}/ora`;
 }
 export default function EstimateDetail({row,onClose,embedded=false}) {
@@ -20,7 +21,7 @@ export default function EstimateDetail({row,onClose,embedded=false}) {
         {d.materials.map((m,i)=><tr key={`${m.kind}-${m.code}-${i}`}><td>{m.code}<small>{m.description}</small></td><td>{m.kind}</td><td>{count(m.quantity)} {m.unit}</td><td>{unitMoney(m.unitCost)}</td><td>{money(m.amount)}</td></tr>)}
       </tbody><tfoot><tr><th colSpan="4">Totale materie prime</th><td>{money(d.materialCost)}</td></tr><tr><th colSpan="4">Totale packaging</th><td>{money(d.packagingCost)}</td></tr></tfoot></table></div>
       <h3>Lavorazioni e lavaggi</h3>
-      <p>La manodopera è valorizzata secondo il criterio configurato. L’astucciatura inclusa nel costo medio per pezzo non viene conteggiata due volte.</p>
+      <p>La manodopera è valorizzata secondo il criterio configurato. I turni preventivi STATION sono quelli della formula × numero di lotti; ogni turno formula corrisponde a 8 ore produttive. Le ore previste seguono gli orari di apertura e possono differire. L’astucciatura inclusa nel costo medio per pezzo non viene conteggiata due volte.</p>
       <div className="pc-table-wrap"><table><thead><tr><th>Fase / impianto</th><th>Ore previste</th><th>Calcolo manodopera</th><th>Costo lavorazione</th><th>Calcolo lavaggi</th><th>Costo lavaggi</th></tr></thead><tbody>
         {d.phases.map((p,i)=><tr key={i}><td>{p.phase} · {p.machine}</td><td>{count(p.hours)}</td><td>{laborBasis(p)}</td><td>{money(p.labor)}</td><td>{count(p.washes)} × {unitMoney(p.washRate)}</td><td>{money(p.wash)}</td></tr>)}
       </tbody><tfoot><tr><th colSpan="3">Totali</th><td>{money(d.labor)}</td><td></td><td>{money(d.wash)}</td></tr></tfoot></table></div>

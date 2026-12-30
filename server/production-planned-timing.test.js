@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {forecastOperations} from '../src/features/production-costs/planned-timing.js';
 import {calculateRecord,defaultSettings} from '../src/features/production-costs/cost-engine.js';
 const calendar={shifts:[{start:'07:30',end:'16:30',days:[1,2,3,4,5],breakMinutes:0}],closures:[]};
-const timing={schema:1,source:'Formula collegata',calendar,operations:[{impiantoId:1,type:'Production',durationMinutes:1080,lotCount:1,quantity:15000,operators:1}]};
+const timing={schema:1,formulaVersionId:1,productionHours:16,source:'Formula collegata',calendar,operations:[{impiantoId:1,type:'Production',durationMinutes:1080,lotCount:1,quantity:15000,operators:1}]};
 const work={id:1,machineId:1,phase:'Semilavorato',state:'Terminato',start:'2026-09-07T09:00:00',end:'2026-09-07T09:09:14',goodQuantity:15000,personnel:[]};
 const evidence={date:'2026-09-07',unit:'KG',quantity:15000,plannedTiming:timing,works:[work],operations:[{impiantoId:1,type:'Production',start:work.start,end:work.end}]};
 const settings={...defaultSettings(),shifts:calendar.shifts,laborHourly:40,mixingOperatorsCount:3};

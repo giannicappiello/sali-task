@@ -150,18 +150,27 @@ export function calculateRecord(evidence,configuration,adjustment={},commercial=
   const shiftHours=8;
   const mixingOperatorsCount=isStation&&historicalMode?number(history?.mixingOperatorsCount):number(settings?.mixingOperatorsCount)??number(evidence.mixingOperatorsCount);
   const countTurns=(start,end)=>isStation&&historicalMode?historicalStationTurns(start,end,history):!isStation&&fillingHistoricalMode?historicalStationTurns(start,end,fillingHistory):productionTurns(start,end,settings);
-  const plannedShiftCounts=plannedOps.map(op=>countTurns(op.start,op.end));
+  const objectiveMachine=stationSettings?.machines?.find(m=>Number(m.id)===Number(w.machineId))||machine;
+  const target=stationTurnTarget(evidence,w.machineId,objectiveMachine);
+  // Independent formula turns are the economic forecast. Recounting its start/end
+  // in another calendar can charge holidays/gaps as additional production shifts.
+  // Keep the original frozen-plan fallback only for records without formula timing.
+  const formulaTiming=evidence.baseline?.plannedTiming||evidence.plannedTimingRecovery?.timing||evidence.plannedTiming;
+  const formulaCounts=isStation&&formulaTiming
+   ?target.turns===null?null:{turns:target.turns*share,scheduledHours:target.turns*share*8,overtimeHours:0}
+   :undefined;
+  const plannedShiftCounts=formulaCounts===undefined?plannedOps.map(op=>countTurns(op.start,op.end)):[];
   const actualShiftCounts=w.state==="DaAvviare"?null:countTurns(w.start,w.end||history?.asOfLocal||now);
-  const plannedTurns=plannedShiftCounts.length&&plannedShiftCounts.every(Boolean)?plannedShiftCounts.reduce((sum,x)=>sum+x.turns,0)*share:null;
+  const plannedTurns=formulaCounts!==undefined?formulaCounts?.turns??null:plannedShiftCounts.length&&plannedShiftCounts.every(Boolean)?plannedShiftCounts.reduce((sum,x)=>sum+x.turns,0)*share:null;
   const actualTurns=actualShiftCounts?.turns??null;
-  const plannedOvertimeHours=plannedShiftCounts.length&&plannedShiftCounts.every(Boolean)?plannedShiftCounts.reduce((sum,x)=>sum+x.overtimeHours,0)*share:null;
+  const plannedOvertimeHours=formulaCounts!==undefined?formulaCounts?.overtimeHours??null:plannedShiftCounts.length&&plannedShiftCounts.every(Boolean)?plannedShiftCounts.reduce((sum,x)=>sum+x.overtimeHours,0)*share:null;
   const explicitIntervals=currentOvertime((adjustment.overtime||[]).filter(x=>x.productionId===w.id),w.start,w.pausedAt||w.end||history?.asOfLocal||now);
   const economicCalendar=isStation&&historicalMode?historyCalendar(history):settings;
   const explicitHours=isStation&&economicCalendar?explicitOvertimeHours(historicalMode?explicitIntervals:after17Intervals(explicitIntervals),economicCalendar):0;
   const actualOvertimeHours=actualShiftCounts?(actualShiftCounts.overtimeHours+explicitHours):null;
-  const plannedPaidHours=isStation&&historicalMode?null:sumKnown(plannedShiftCounts.map(x=>stationPaidHours(x,settings)));
+  const plannedPaidHours=isStation&&historicalMode?null:formulaCounts!==undefined?stationPaidHours(formulaCounts,settings):sumKnown(plannedShiftCounts.map(x=>stationPaidHours(x,settings)));
   const actualPaidHours=isStation&&historicalMode?null:stationPaidHours(actualShiftCounts?{...actualShiftCounts,overtimeHours:actualOvertimeHours}:null,settings);
-  const plannedCostPersonHours=isStation&&historicalMode?historicalLabor(plannedTurns,history,1):isStation?(mixingOperatorsCount===null||plannedPaidHours===null?null:mixingOperatorsCount*plannedPaidHours*share):plannedPersonHours;
+  const plannedCostPersonHours=isStation&&historicalMode?historicalLabor(plannedTurns,history,1):isStation?(mixingOperatorsCount===null||plannedPaidHours===null?null:mixingOperatorsCount*plannedPaidHours*(formulaCounts!==undefined?1:share)):plannedPersonHours;
   const actualCostPersonHours=isStation&&historicalMode?historicalLabor(actualTurns===null?null:actualTurns+explicitHours*laborRules(stationSettings).station.overtimeMultiplier/8,history,1):isStation?(mixingOperatorsCount===null||actualPaidHours===null?null:mixingOperatorsCount*actualPaidHours):sumKnown((w.personnel||[]).map(x=>roundedHours(hours(x.start,x.end||w.end||now),rules.filling.roundingMinutes)));
   const hourly=isStation&&historicalMode?number(stationSettings?.laborHourly):number(settings?.laborHourly);
   let plannedLabor=hourly===null||plannedCostPersonHours===null?null:plannedCostPersonHours*hourly;
@@ -179,8 +188,6 @@ export function calculateRecord(evidence,configuration,adjustment={},commercial=
   const plannedWashes=ops.filter(x=>Number(x.impiantoId)===w.machineId&&x.type==="Cleaning").length*share;
   const plannedWash=number(machine?.washCost)===null?null:plannedWashes*Number(machine.washCost);
   const actualWash=number(wash?.count)===null||number(machine?.washCost)===null?null:Number(wash.count)*Number(machine.washCost);
-  const objectiveMachine=stationSettings?.machines?.find(m=>Number(m.id)===Number(w.machineId))||machine;
-  const target=stationTurnTarget(evidence,w.machineId,objectiveMachine);
   const plannedPieceMargin=w.phase==="Confezionamento"?(pieceMargin===0?0:pieceMargin===null||plannedLaborPieces===null?null:pieceMargin*plannedLaborPieces):w.phase==="Astucciatura"&&fillingWorks.length===0?null:0;
   const actualPieceMargin=w.phase==="Confezionamento"?(pieceMargin===0?0:pieceMargin===null||actualLaborPieces===null?null:pieceMargin*actualLaborPieces):w.phase==="Astucciatura"&&fillingWorks.length===0?null:0;
   return {...w,machine,plannedHours,actualHours,downtimeHours:stop,plannedPersonHours,actualPersonHours,personHoursInShifts,plannedLabor,actualLabor,

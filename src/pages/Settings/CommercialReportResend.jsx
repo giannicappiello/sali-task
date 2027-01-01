@@ -13,7 +13,7 @@ export default function CommercialReportResend({batch,request,onUpdated}) {
   <h2>Invii del lotto {batch.period}</h2>
   {error&&<p role="alert">{error}</p>}{message&&<p role="status">{message}</p>}
   <button disabled={busy} onClick={()=>refresh().catch(e=>setError(e.message))}>Aggiorna esiti email</button>
-  {state&&<p>{state.files.length} PDF finalizzati su {batch.manifest.length}. {state.emails.filter(e=>e.status==='sent').length} email confermate su {state.emails.length}.</p>}
+  {state&&<p>{state.files.length} PDF finalizzati su {batch.manifest.length}. {state.emails.filter(e=>e.status==='sent').length} email confermate su {state.batch.expectedEmails??state.emails.length}.</p>}
   {state?.emails.map(email=><div key={email.id} style={{margin:'12px 0'}}>
    <p>{email.recipient}: {email.status}{email.sent_at&&` — ${new Date(email.sent_at).toLocaleString('it-IT')}`}</p>
    {!!email.parts?.length&&<p>Messaggi numerati: {email.parts.filter(p=>p.status==='sent').length} confermati su {email.parts[0].total}. {email.parts.map(p=>`${p.part+1}/${p.total}: ${p.status}`).join(' · ')}</p>}

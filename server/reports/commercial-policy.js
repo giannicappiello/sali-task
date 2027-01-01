@@ -99,7 +99,10 @@ export function buildDeliveries(period,recipients,files) {
     requireThat(file&&file.period===period&&file.source===expected.source&&file.network===expected.network&&file.verified===true,'PDF non verificato per agente, rete, fonte o mese: '+expected.name);
     requireThat(file.bytes>0&&file.bytes<=MAX_PDF_BYTES,'Dimensione PDF non valida.');
   }
-  const title=subject(period);
+  return buildDeliveryRoutes(period,recipients);
+}
+function buildDeliveryRoutes(period,recipients) {
+  const manifest=buildReportManifest(recipients),title=subject(period);
   const messages=new Map();
   for(const agent of recipients.individual) {
     if(recipients.aggregate.includes(agent.to))continue;
@@ -113,6 +116,26 @@ export function buildDeliveries(period,recipients,files) {
     row.artifact_keys=[...new Set([...row.artifact_keys,...manager.agentCodes,...manager.reportKeys])];messages.set(manager.to,row);
   }
   return [...messages.values(),{delivery_key:'aggregate',recipient:recipients.aggregate.join(', '),subject:title,body:'In allegato i report consolidati dei gruppi PR e PH, con le classifiche agenti, e tutti i report individuali del mese.',artifact_keys:[...AGENTS.map(a=>a.code),'group:prof','group:ph']}];
+}
+
+// Explicit, versioned approval is separate from the legacy full-batch policy.
+export const AS_READY_POLICY_HASH = digest(JSON.stringify({
+  version:1,basePolicy:POLICY_HASH,mode:'as_ready',recipientScope:'exact-legacy-union',
+  earliest:'approved-Rome-window',attachment:'one-verified-pdf',scope:'new-batches-only',
+}));
+export const asReadyDeliveryEnabled = () => globalThis.process.env.COMMERCIAL_AS_READY_DELIVERY_V1 === '1';
+
+export function buildAsReadyDeliveries(period,recipients,revision) {
+  requireThat(/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(revision||''),'Revisione del piano incrementale non valida.');
+  const legacy=buildDeliveryRoutes(period,recipients), jobs=new Map();
+  for(const envelope of legacy) {
+    for(const to of envelope.recipient.split(/,\s*/).map(email)) for(const key of envelope.artifact_keys) {
+      const delivery_key='as-ready:'+digest(JSON.stringify([AS_READY_POLICY_HASH,revision,to,key]));
+      jobs.set(delivery_key,{delivery_key,recipient:to,subject:envelope.subject,
+        body:'In allegato un PDF del piano report commerciale del mese.',artifact_keys:[key]});
+    }
+  }
+  return [...jobs.values()].sort((a,b)=>a.delivery_key.localeCompare(b.delivery_key,'en'));
 }
 export function sealToken(token,secret,owner) {
   const key=createHash('sha256').update(secret+'\ncommercial-report-token-v1').digest(),iv=randomBytes(12);
